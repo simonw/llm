@@ -198,6 +198,58 @@ class TestChainRoundTrip:
         ]
         assert round_trip(store, messages) == messages
 
+    @pytest.mark.parametrize("kind", ["messages", "fragments", "attachments"])
+    @pytest.mark.parametrize(
+        "limit,count", [(8, 0), (8, 1), (8, 7), (8, 8), (8, 9), (8, 25), (17, 36)]
+    )
+    def test_load_chain_respects_sqlite_variable_limit(self, store, kind, limit, count):
+        fragments = []
+        if kind == "messages":
+            messages = [llm.user(f"message {i}") for i in range(count)]
+        elif kind == "fragments":
+            fragments = [f"fragment-{i:04d}-unique" for i in range(count)]
+            messages = [llm.user("\n".join(fragments) + "\nquestion")]
+        else:
+            messages = [
+                llm.user(
+                    "Describe",
+                    *[
+                        Attachment(type="image/png", content=f"image-{i}".encode())
+                        for i in range(count)
+                    ],
+                )
+            ]
+        # Finish setup before lowering the connection limit: this test exercises
+        # history loading, not the number of columns in the write statements.
+        tip = store.ensure_chain(messages, fragments=fragments)
+        previous = store.db.conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+        try:
+            assert store.load_chain(tip) == messages
+        finally:
+            store.db.conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, previous)
+
+    @pytest.mark.parametrize("kind", ["messages", "fragments", "attachments"])
+    def test_load_chain_preserves_repeated_parts_across_batches(self, store, kind):
+        fragments = [f"fragment-{i:04d}-unique" for i in range(13)]
+        attachments = [
+            Attachment(type="image/png", content=f"image-{i}".encode())
+            for i in range(13)
+        ]
+        if kind == "messages":
+            messages = [llm.user("repeat"), llm.assistant("repeat")] * 13
+        elif kind == "fragments":
+            messages = [llm.user("\n".join(fragments))] * 3
+        else:
+            messages = [llm.user("Describe", *attachments, *reversed(attachments))]
+        tip = store.ensure_chain(
+            messages, fragments=fragments if kind == "fragments" else []
+        )
+        previous = store.db.conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 8)
+        try:
+            assert store.load_chain(tip) == messages
+        finally:
+            store.db.conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, previous)
+
     def test_reasoning_including_redacted(self, store):
         messages = [
             llm.user("Think"),

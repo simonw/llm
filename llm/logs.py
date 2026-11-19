@@ -19,6 +19,7 @@ again, so the hash always covers the content as the model saw it -
 import datetime
 import hashlib
 import json
+import sqlite3
 from typing import Any
 
 from condense_json import UncondenseError, condense_json, uncondense_json
@@ -318,17 +319,18 @@ class LogStore:
     def _load_parts(self, message_hashes: list[str]) -> dict[str, list[Any]]:
         if not message_hashes:
             return {}
-        placeholders = ",".join("?" * len(message_hashes))
-        part_rows = list(
-            self.db.query(
+        part_rows = [
+            row
+            for batch in self._id_batches(message_hashes)
+            for row in self.db.query(
                 f"""
                 select * from parts
-                where message_hash in ({placeholders})
+                where message_hash in ({','.join('?' * len(batch))})
                 order by message_hash, position
                 """,
-                message_hashes,
+                batch,
             )
-        )
+        ]
         # Rebuild each part's full dict from its columns: type from the
         # type column, literal text from the text column, everything
         # else from the JSON payload.
@@ -356,16 +358,23 @@ class LogStore:
             out.setdefault(row["message_hash"], []).append(part)
         return out
 
+    def _id_batches(self, ids):
+        # Connections can have a lower runtime limit than SQLite's build default.
+        # Each query below uses one bound parameter per identifier.
+        batch_size = self.db.conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        for start in range(0, len(ids), batch_size):
+            yield ids[start : start + batch_size]
+
     def _load_fragments(self, payloads: list[dict]) -> dict[int, str]:
         ids = sorted({id for payload in payloads for id in _fragment_ids(payload)})
         if not ids:
             return {}
-        placeholders = ",".join("?" * len(ids))
         return {
             row["id"]: row["content"]
+            for batch in self._id_batches(ids)
             for row in self.db.query(
-                f"select id, content from fragments where id in ({placeholders})",
-                ids,
+                f"select id, content from fragments where id in ({','.join('?' * len(batch))})",
+                batch,
             )
         }
 
@@ -373,11 +382,12 @@ class LogStore:
         ids = sorted({id for payload in payloads for id in _attachment_ids(payload)})
         if not ids:
             return {}
-        placeholders = ",".join("?" * len(ids))
         return {
             row["id"]: Attachment.from_row(row)
+            for batch in self._id_batches(ids)
             for row in self.db.query(
-                f"select * from attachments where id in ({placeholders})", ids
+                f"select * from attachments where id in ({','.join('?' * len(batch))})",
+                batch,
             )
         }
 
