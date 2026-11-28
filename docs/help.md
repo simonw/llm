@@ -164,6 +164,7 @@ Options:
   -t, --template TEXT             Template to use; can be repeated to combine
                                   templates
   -p, --param <TEXT TEXT>...      Parameters for template
+  --fragment-param NAME SOURCE    Use a text fragment as a template parameter
   --no-stream                     Do not stream output
   -n, --no-log                    Don't log to database
   --log                           Log prompt and response to the database
@@ -198,6 +199,7 @@ Options:
   --sf, --system-fragment TEXT  Fragment to add to system prompt
   -t, --template TEXT           Template to use
   -p, --param <TEXT TEXT>...    Parameters for template
+  --fragment-param NAME SOURCE  Use a text fragment as a template parameter
   -o, --option <TEXT TEXT>...   key/value options for the model
   -d, --database FILE           Path to log database
   --no-stream                   Do not stream output
