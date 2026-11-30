@@ -419,7 +419,8 @@ def schema_dsl(schema_dsl: str, multi: bool = False) -> dict[str, Any]:
     json_schema: dict[str, Any] = {"type": "object", "properties": {}, "required": []}
 
     # Check if the schema is newline-separated or comma-separated
-    if "\n" in schema_dsl:
+    newline_separated = "\n" in schema_dsl
+    if newline_separated:
         fields = [field.strip() for field in schema_dsl.split("\n") if field.strip()]
     else:
         fields = [field.strip() for field in schema_dsl.split(",") if field.strip()]
@@ -441,9 +442,12 @@ def schema_dsl(schema_dsl: str, multi: bool = False) -> dict[str, Any]:
                 f"Invalid schema DSL: field {field!r} is missing a name before ':'"
             )
         if len(field_parts) > 2:
+            tips = "Separate fields with commas or newlines."
+            if not newline_separated and "," in schema_dsl and ":" in schema_dsl:
+                tips += " If a description contains a comma, put each field on its own line."
             raise ValueError(
                 "Invalid schema DSL: expected a field name and at most one type "
-                f"in {field!r}. Separate fields with commas or newlines."
+                f"in {field!r}. {tips}"
             )
         field_name = field_parts[0].strip()
 

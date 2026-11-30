@@ -322,8 +322,24 @@ def test_schema_dsl_duplicate_field_name():
     ("name, age int active bool", "name\nage int extra: their age"),
 )
 def test_schema_dsl_rejects_extra_tokens_before_description(schema):
-    with pytest.raises(ValueError, match=r"expected a field name and at most one type"):
+    with pytest.raises(
+        ValueError, match=r"expected a field name and at most one type"
+    ) as ex:
         schema_dsl(schema)
+    assert "Separate fields with commas or newlines." in str(ex.value)
+    assert "put each field on its own line" not in str(ex.value)
+
+
+def test_schema_dsl_extra_tokens_hint_for_comma_in_description():
+    with pytest.raises(ValueError, match=r"put each field on its own line"):
+        schema_dsl("name, bio str: short bio, no more than three sentences")
+
+    schema = schema_dsl("name\nbio str: short bio, no more than three sentences")
+    assert schema["required"] == ["name", "bio"]
+    assert (
+        schema["properties"]["bio"]["description"]
+        == "short bio, no more than three sentences"
+    )
 
 
 def test_resolve_schema_input_invalid_dsl_raises_bad_parameter():
