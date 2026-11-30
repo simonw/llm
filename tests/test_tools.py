@@ -1,7 +1,9 @@
 import asyncio
+import contextvars
 import json
 import os
 import re
+import threading
 import time
 from importlib.metadata import version
 
@@ -150,6 +152,37 @@ def test_server_side_tool_configuration_is_logged(db_factory):
     assert instance["plugin"] is None
     assert json.loads(instance["arguments"]) == {"value": "configured"}
     assert next(iter(db["turn_tools"].rows))["instance_id"] == instance["id"]
+
+
+def test_inherited_toolbox_configurations_are_logged(db_factory, mock_model):
+    class BaseTools(llm.Toolbox):
+        def __init__(self, root):
+            self.root = root
+
+        def lookup(self):
+            return self.root
+
+    class LimitedTools(BaseTools):
+        def __init__(self, root, limit):
+            super().__init__(root)
+            self.limit = limit
+
+    db = db_factory(memory=True)
+    for limit in (1, 2, 1):
+        response = mock_model.prompt("hello", tools=[LimitedTools("example", limit)])
+        response.text()
+        response.log_to_db(db)
+
+    instances = list(db["tool_instances"].rows)
+    assert [json.loads(instance["arguments"]) for instance in instances] == [
+        {"root": "example", "limit": 1},
+        {"root": "example", "limit": 2},
+    ]
+    assert [row["instance_id"] for row in db["turn_tools"].rows] == [
+        instances[0]["id"],
+        instances[1]["id"],
+        instances[0]["id"],
+    ]
 
 
 def test_logs_expanded_server_side_tool(db_factory, user_path):
@@ -361,6 +394,43 @@ def test_tool_use_async_tool_function():
             ],
         },
     ]
+
+
+def test_async_tool_function_runs_on_calling_thread():
+    caller = str(threading.get_ident())
+
+    async def hello():
+        return str(threading.get_ident())
+
+    chain_response = llm.get_model("echo").chain(
+        json.dumps({"tool_calls": [{"name": "hello"}]}),
+        tools=[hello],
+    )
+    output = chain_response.text()
+    bits = output.split("\n} {\n")
+    assert len(bits) == 2
+    objects = [json.loads(bits[0] + "}"), json.loads("{" + bits[1])]
+    assert objects[1]["tool_results"][0]["output"] == caller
+
+
+@pytest.mark.asyncio
+async def test_tool_use_async_tool_function_inside_running_event_loop():
+    request_id = contextvars.ContextVar("request_id")
+
+    async def hello():
+        return request_id.get()
+
+    token = request_id.set("request-123")
+    try:
+        chain_response = llm.get_model("echo").chain(
+            json.dumps({"tool_calls": [{"name": "hello"}]}), tools=[hello]
+        )
+        chain_response.text()
+    finally:
+        request_id.reset(token)
+    tool_result = chain_response._responses[1].prompt.tool_results[0]
+    assert tool_result.output == "request-123"
+    assert tool_result.exception is None
 
 
 @pytest.mark.asyncio
@@ -1419,3 +1489,121 @@ def test_tool_without_implementation_error_matches_sync_and_async():
     assert tool_results(sync_chain) == [
         ("no_impl", 'Error: tool "no_impl" has no implementation'),
     ]
+
+
+def _tool_calling_execute(rounds):
+    "Replace a mock model's execute with one that asks for a tool once."
+
+    def execute(prompt, stream, response, conversation):
+        rounds.append(prompt)
+        if not prompt.tool_results:
+            response.add_tool_call(llm.ToolCall(name="double", arguments={"value": 2}))
+        yield "ok"
+
+    return execute
+
+
+def test_chain_carries_schema_through_tool_rounds(mock_model, monkeypatch):
+    # A schema describes the answer the user asked for, which only
+    # arrives after the tool-call round - so every provider call in the
+    # chain has to see it, not just the first one.
+    prompts = []
+    monkeypatch.setattr(mock_model, "execute", _tool_calling_execute(prompts))
+
+    def double(value: int) -> int:
+        "Double a number"
+        return value * 2
+
+    schema = {"type": "object", "properties": {"value": {"type": "integer"}}}
+    chain = mock_model.conversation().chain("double 2", tools=[double], schema=schema)
+    chain.text()
+
+    assert len(prompts) == 2
+    assert [prompt.schema for prompt in prompts] == [schema, schema]
+
+
+@pytest.mark.asyncio
+async def test_async_chain_carries_schema_through_tool_rounds(
+    async_mock_model, monkeypatch
+):
+    async_mock_model.supports_tools = True
+    prompts = []
+
+    async def execute(prompt, stream, response, conversation):
+        prompts.append(prompt)
+        if not prompt.tool_results:
+            response.add_tool_call(llm.ToolCall(name="double", arguments={"value": 2}))
+        yield "ok"
+
+    monkeypatch.setattr(async_mock_model, "execute", execute)
+
+    def double(value: int) -> int:
+        "Double a number"
+        return value * 2
+
+    schema = {"type": "object", "properties": {"value": {"type": "integer"}}}
+    chain = async_mock_model.conversation().chain(
+        "double 2", tools=[double], schema=schema
+    )
+    await chain.text()
+
+    assert len(prompts) == 2
+    assert [prompt.schema for prompt in prompts] == [schema, schema]
+
+
+@pytest.mark.parametrize(
+    "field_name", ["payload", "default", "const", "enum", "examples"]
+)
+def test_tool_schema_preserves_literal_titles(field_name):
+    from pydantic import create_model
+
+    value = {"title": "A document", "nested": {"title": "Section"}, "id": 1}
+    model = create_model("LiteralTitles", **{field_name: (dict, value)})
+    tool = llm.Tool(name="parse_document", input_schema=model)
+    field_schema = tool.input_schema["properties"][field_name]
+    assert field_schema["default"] == value
+    assert "title" not in field_schema
+    assert "title" not in tool.input_schema
+
+
+@pytest.mark.parametrize("keyword", ["const", "enum", "examples", "default"])
+def test_schema_title_removal_preserves_json_values(keyword):
+    from llm.models import _remove_titles_recursively
+
+    value = {"title": "A document", "nested": {"title": "Section"}}
+    literal = [value] if keyword in ("enum", "examples") else value
+    schema = {
+        "title": "Schema annotation",
+        "type": "object",
+        keyword: literal,
+        "properties": {"title": {"type": "string", "title": "Field annotation"}},
+    }
+    _remove_titles_recursively(schema)
+    assert schema[keyword] == literal
+    assert schema[keyword] == ([value] if keyword in ("enum", "examples") else value)
+    assert value["title"] == "A document"
+    assert "title" not in schema
+    assert schema["properties"]["title"] == {"type": "string"}
+
+
+@pytest.mark.parametrize(
+    "schema_map",
+    [
+        "properties",
+        "patternProperties",
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+        "dependencies",
+    ],
+)
+@pytest.mark.parametrize("field_name", ["default", "const", "enum", "examples"])
+def test_schema_title_removal_walks_keyword_named_schemas(schema_map, field_name):
+    from llm.models import _remove_titles_recursively
+
+    literal = {"title": "A document"}
+    schema = {
+        schema_map: {field_name: {"title": "Annotation", "default": literal.copy()}}
+    }
+    _remove_titles_recursively(schema)
+    assert schema[schema_map][field_name] == {"default": literal}

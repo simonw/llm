@@ -6,7 +6,7 @@ from unittest.mock import ANY
 import pytest
 from click.testing import CliRunner
 
-from llm import Attachment, Collection
+from llm import Attachment, Collection, encode
 from llm.cli import cli
 
 TINY_PNG = (
@@ -54,13 +54,8 @@ def capture_typed_attachments(monkeypatch, embed_demo):
         ),
         (
             "blob",
-            (
-                b"\x00\x00\xef\xbf\xbd@\x00\x00\xef\xbf\xbd@\x00\x00\x00"
-                b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-                b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-                b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-                b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\n"
-            ).decode("utf-8"),
+            # Exact little-endian float32 bytes
+            b"\x00\x00\xa0\x40\x00\x00\xa0\x40" + b"\x00" * 56,
         ),
     ),
 )
@@ -80,7 +75,12 @@ def test_embed_output_format(tmpdir, format_, expected, scenario):
         args.extend(["-i", "-"])
     result = runner.invoke(cli, args, input=input)
     assert result.exit_code == 0
-    assert result.output == expected
+    if format_ == "blob":
+        assert result.stdout_bytes == expected
+        assert result.stdout_bytes == encode([5, 5] + [0] * 14)
+        assert len(result.stdout_bytes) == 16 * 4
+    else:
+        assert result.output == expected
 
 
 @pytest.mark.parametrize(
@@ -939,6 +939,46 @@ def test_embed_multi_files_encoding(
         ]
 
 
+@pytest.mark.parametrize(
+    "encodings,content,expected",
+    (
+        ([], "Café résumé".encode(), "Café résumé"),
+        (["utf-8", "latin-1"], "Café".encode(), "Café"),
+        (["latin-1", "utf-8"], "Café".encode(), "CafÃ©"),
+        (["ascii", "utf-8", "latin-1"], "Café".encode(), "Café"),
+        ([], "Café".encode("latin-1"), "Café"),
+        (["utf-16", "latin-1"], "雪".encode("utf-16"), "雪"),
+    ),
+)
+def test_embed_multi_files_first_successful_encoding(
+    db_factory, tmp_path, embed_demo, encodings, content, expected
+):
+    (tmp_path / "document.txt").write_bytes(content)
+    db_path = tmp_path / "embeddings.db"
+    args = [
+        "embed-multi",
+        "files",
+        "-d",
+        str(db_path),
+        "-m",
+        "embed-demo",
+        "--files",
+        str(tmp_path),
+        "*.txt",
+        "--store",
+    ]
+    for encoding in encodings:
+        args.extend(("--encoding", encoding))
+    result = CliRunner().invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 0
+    assert not result.stderr
+    assert embed_demo.embedded_content == [expected]
+    embeddings_db = db_factory(str(db_path))
+    assert list(embeddings_db.query("select id, content from embeddings")) == [
+        {"id": "document.txt", "content": expected}
+    ]
+
+
 def test_default_embedding_model():
     runner = CliRunner()
     result = runner.invoke(cli, ["embed-models", "default"])
@@ -960,6 +1000,11 @@ def test_default_embedding_model():
     result7 = runner.invoke(cli, ["embed", "-c", "hello world"])
     assert result7.exit_code == 0
     assert result7.output == "[5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n"
+
+
+def test_remove_unset_default_embedding_model():
+    result = CliRunner().invoke(cli, ["embed-models", "default", "--remove-default"])
+    assert result.exit_code == 0
 
 
 @pytest.mark.parametrize(
@@ -1007,6 +1052,51 @@ def test_default_embed_model_errors(db_factory, user_path, default_is_set, comma
         assert result3.exit_code == 0
     # At the end of this, there should be 2 embeddings
     db = db_factory(str(user_path / "embeddings.db"))
+    assert db["embeddings"].count == 1
+
+
+@pytest.mark.parametrize(
+    "args,input",
+    (
+        (["embed", "-m", "not-a-model", "-c", "hello"], None),
+        (["embed", "-m", "not-a-model", "example", "1", "-c", "hello"], None),
+        (["embed-multi", "-m", "not-a-model", "example", "-"], "id,name\n1,hello"),
+        # A default that names a model which is no longer installed
+        (["embed", "-c", "hello"], None),
+        (["embed", "example", "1", "-c", "hello"], None),
+        (["embed-multi", "example", "-"], "id,name\n1,hello"),
+    ),
+)
+def test_embed_unknown_model_error(db_factory, user_path, args, input):
+    if "-m" not in args:
+        (user_path / "default_embedding_model.txt").write_text(
+            "not-a-model", encoding="utf8"
+        )
+    result = CliRunner().invoke(cli, args, input=input)
+    assert result.exit_code == 1
+    assert result.output == "Error: Unknown embedding model: not-a-model\n"
+    # No collection was created for the unknown model
+    db = db_factory(str(user_path / "embeddings.db"))
+    assert not db["collections"].exists() or db["collections"].count == 0
+
+
+@pytest.mark.parametrize(
+    "args,input",
+    (
+        (["embed", "example", "2", "-c", "hello"], None),
+        (["embed-multi", "example", "-"], "id,name\n2,hello"),
+        (["similar", "example", "-c", "hello"], None),
+    ),
+)
+def test_existing_collection_unknown_model_error(db_factory, user_path, args, input):
+    # A collection whose embedding model plugin has since been uninstalled
+    db = db_factory(str(user_path / "embeddings.db"))
+    collection = Collection("example", db, model_id="embed-demo")
+    collection.embed("1", "hello")
+    db["collections"].update(collection.id, {"model": "not-a-model"})
+    result = CliRunner().invoke(cli, args, input=input)
+    assert result.exit_code == 1
+    assert result.output == "Error: Unknown embedding model: not-a-model\n"
     assert db["embeddings"].count == 1
 
 

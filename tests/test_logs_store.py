@@ -2367,6 +2367,56 @@ class TestLogListingCost:
         assert len(message_lookups) <= 2 * turns
 
 
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("consume_first", [False, True])
+def test_log_to_db_consumes_response(store, mock_model, stream, consume_first):
+    mock_model.enqueue(["Hello", " there"])
+    mock_model.resolved_model_name = "mock-resolved"
+    response = mock_model.prompt("Hi there", stream=stream)
+    if consume_first:
+        response.text()
+
+    response.log_to_db(store.db)
+
+    turn = store.db["turns"].get(response.id)
+    chain = store.load_chain(turn["tip_message_hash"])
+    assert {
+        "messages": [message.to_dict() for message in chain],
+        "input_tokens": turn["input_tokens"],
+        "output_tokens": turn["output_tokens"],
+        "resolved_model": turn["resolved_model"],
+    } == {
+        "messages": [
+            llm.user("Hi there").to_dict(),
+            llm.assistant("Hello there").to_dict(),
+        ],
+        "input_tokens": 2,
+        "output_tokens": 2,
+        "resolved_model": "mock-resolved",
+    }
+    assert len(mock_model.history) == 1
+    assert response.text() == "Hello there"
+    assert store.verify() == []
+
+
+@pytest.mark.parametrize("error_class", [RuntimeError, KeyboardInterrupt])
+def test_log_to_db_does_not_store_failed_response(store, error_class):
+    class FailingModel(llm.Model):
+        model_id = "failing"
+
+        def execute(self, prompt, stream, response, conversation):
+            yield "partial"
+            raise error_class("stopped")
+
+    response = FailingModel().prompt("Hi")
+    with pytest.raises(error_class, match="stopped"):
+        response.log_to_db(store.db)
+
+    assert store.db["threads"].count == 0
+    assert store.db["turns"].count == 0
+    assert store.db["messages"].count == 0
+
+
 class TestTurnSearchFragmentProvenance:
     @pytest.mark.parametrize("kind", ("prompt", "system"))
     def test_typed_text_matching_a_fragment_is_searchable(
@@ -2467,7 +2517,7 @@ class TestTurnSearchFragmentProvenance:
                     Message(
                         role="user",
                         parts=[
-                            TextPart(text="wombats\n"),
+                            TextPart(text="wombats"),
                             TextPart(text="what are wombats?"),
                         ],
                     )
@@ -2543,13 +2593,13 @@ class TestTurnSearchFragmentProvenance:
         model = mock_model.conversation() if conversation else mock_model
         mock_model.enqueue(["ok"])
         call = model.chain if chain else model.prompt
-        response = call(prompt, fragments=fragments, messages=[llm.user("wombats")])
+        response = call(prompt, fragments=fragments, messages=[llm.user("lemurs")])
         if chain:
             (response,) = response.responses()
         response.text()
         turn_id = store.log(response)
         row = next(store.db["turn_search"].rows_where("turn_id = ?", [turn_id]))
-        assert row["prompt"] == (prompt or "wombats")
+        assert row["prompt"] == ("lemurs\n" + prompt if prompt else "lemurs")
         assert store.verify() == []
 
     @pytest.mark.asyncio
@@ -2564,14 +2614,14 @@ class TestTurnSearchFragmentProvenance:
         model = async_mock_model.conversation() if conversation else async_mock_model
         async_mock_model.enqueue(["ok"])
         call = model.chain if chain else model.prompt
-        response = call(prompt, fragments=fragments, messages=[llm.user("wombats")])
+        response = call(prompt, fragments=fragments, messages=[llm.user("lemurs")])
         if chain:
             (response,) = [item async for item in response.responses()]
         await response.text()
         response = await response.to_sync_response()
         turn_id = store.log(response)
         row = next(store.db["turn_search"].rows_where("turn_id = ?", [turn_id]))
-        assert row["prompt"] == (prompt or "wombats")
+        assert row["prompt"] == ("lemurs\n" + prompt if prompt else "lemurs")
         assert store.verify() == []
 
     @pytest.mark.parametrize("prompt", ("what are 🦘 wombats?", None))
@@ -2613,16 +2663,19 @@ class TestTurnSearchFragmentProvenance:
         assert bool(merged_log_rows(store, query="wombats")) == changed_input
         assert store.verify() == []
 
-    def test_tool_only_turn_does_not_index_prompt_history(self, store, mock_model):
+    def test_tool_result_does_not_hide_explicit_user_text(self, store, mock_model):
         mock_model.enqueue(["ok"])
         response = mock_model.prompt(
             messages=[llm.user("wombats")],
-            tool_results=[llm.ToolResult(name="lookup", output="found wombats")],
+            tool_results=[llm.ToolResult(name="lookup", output="found badgers")],
             system_fragments=["wombats"],
         )
         response.text()
-        store.log(response)
-        assert merged_log_rows(store, query="wombats") == []
+        turn_id = store.log(response)
+        assert [row["id"] for row in merged_log_rows(store, query="wombats")] == [
+            turn_id
+        ]
+        assert merged_log_rows(store, query="badgers") == []
         assert store.verify() == []
 
     def test_old_wire_relog_preserves_absent_search_row(self, store, mock_model):
