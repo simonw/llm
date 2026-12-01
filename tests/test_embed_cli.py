@@ -1,5 +1,6 @@
 import json
 import pathlib
+import runpy
 import sys
 from unittest.mock import ANY
 
@@ -595,6 +596,49 @@ def test_embed_multi_file_input(
     if prefix:
         expected_ids = ["prefix1", "prefix2"]
     assert ids == expected_ids
+
+
+@pytest.mark.parametrize(
+    "files_option", [["--files", "input files"], ["--files=input files"]]
+)
+def test_embed_multi_globs_from_command_line(
+    files_option, tmp_path, monkeypatch, db_factory
+):
+    monkeypatch.chdir(tmp_path)
+    directory = tmp_path / "input files"
+    directory.mkdir()
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (tmp_path / name).write_text("wrong directory")
+    for name in ("first.txt", "second.txt", "third.md"):
+        (directory / name).write_text(name)
+
+    db_path = tmp_path / "embeddings.db"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "llm",
+            "embed-multi",
+            "docs",
+            *files_option,
+            "*.txt",
+            "--files",
+            "input files",
+            "*.md",
+            "-m",
+            "embed-demo",
+            "-d",
+            str(db_path),
+        ],
+    )
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("llm", run_name="__main__")
+    assert exc.value.code == 0
+    assert {row["id"] for row in db_factory(str(db_path))["embeddings"].rows} == {
+        "first.txt",
+        "second.txt",
+        "third.md",
+    }
 
 
 def test_embed_multi_files_binary_store(db_factory, tmpdir):
