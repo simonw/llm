@@ -1717,49 +1717,52 @@ class Chat(_Shared, KeyModel):
         client = self.get_client(key)
         usage = None
         if stream:
-            completion = client.chat.completions.create(
+            from ._openai_chat_stream import _ChatStream
+
+            with client.chat.completions.with_streaming_response.create(
                 model=self.model_name or self.model_id,
                 messages=messages,
                 stream=True,
                 **kwargs,
-            )
-            chunks = []
-            tool_calls: dict[int, Any] = {}
-            for chunk in completion:
-                chunks.append(chunk)
-                if chunk.usage:
-                    usage = chunk.usage.model_dump()
-                if chunk.choices and chunk.choices[0].delta:
-                    for tool_call in chunk.choices[0].delta.tool_calls or []:
-                        if tool_call.function.arguments is None:
-                            tool_call.function.arguments = ""
-                        idx = _streamed_tool_call_index(tool_calls, tool_call)
-                        if idx not in tool_calls:
-                            tool_calls[idx] = tool_call
-                            yield StreamEvent(
-                                type="tool_call_name",
-                                chunk=tool_call.function.name or "",
-                                tool_call_id=tool_call.id,
-                            )
-                        else:
-                            tool_calls[
-                                idx
-                            ].function.arguments += tool_call.function.arguments
-                        if tool_call.function.arguments:
-                            yield StreamEvent(
-                                type="tool_call_args",
-                                chunk=tool_call.function.arguments,
-                                tool_call_id=tool_calls[idx].id,
-                            )
-                try:
-                    content = chunk.choices[0].delta.content
-                except IndexError:
-                    content = None
-                if content:
-                    # Empty strings are noise (OpenAI's first chunk
-                    # with role=assistant has content="").
-                    yield StreamEvent(type="text", chunk=content)
-            response.response_json = remove_dict_none_values(combine_chunks(chunks))
+            ) as raw:
+                completion = raw.parse(to=_ChatStream)
+                chunks = []
+                tool_calls: dict[int, Any] = {}
+                for chunk in completion:
+                    chunks.append(chunk)
+                    if chunk.usage:
+                        usage = chunk.usage.model_dump()
+                    if chunk.choices and chunk.choices[0].delta:
+                        for tool_call in chunk.choices[0].delta.tool_calls or []:
+                            if tool_call.function.arguments is None:
+                                tool_call.function.arguments = ""
+                            idx = _streamed_tool_call_index(tool_calls, tool_call)
+                            if idx not in tool_calls:
+                                tool_calls[idx] = tool_call
+                                yield StreamEvent(
+                                    type="tool_call_name",
+                                    chunk=tool_call.function.name or "",
+                                    tool_call_id=tool_call.id,
+                                )
+                            else:
+                                tool_calls[
+                                    idx
+                                ].function.arguments += tool_call.function.arguments
+                            if tool_call.function.arguments:
+                                yield StreamEvent(
+                                    type="tool_call_args",
+                                    chunk=tool_call.function.arguments,
+                                    tool_call_id=tool_calls[idx].id,
+                                )
+                    try:
+                        content = chunk.choices[0].delta.content
+                    except IndexError:
+                        content = None
+                    if content:
+                        # Empty strings are noise (OpenAI's first chunk
+                        # with role=assistant has content="").
+                        yield StreamEvent(type="text", chunk=content)
+            response.response_json = _chat_response_json(chunks, completion.saw_done)
             if tool_calls:
                 for value in tool_calls.values():
                     response.add_tool_call(
@@ -1836,46 +1839,50 @@ class AsyncChat(_Shared, AsyncKeyModel):
         client = self.get_client(key, async_=True)
         usage = None
         if stream:
-            completion = await client.chat.completions.create(
+            from ._openai_chat_stream import _AsyncChatStream
+
+            async with client.chat.completions.with_streaming_response.create(
                 model=self.model_name or self.model_id,
                 messages=messages,
                 stream=True,
                 **kwargs,
-            )
-            chunks = []
-            tool_calls: dict[int, Any] = {}
-            async for chunk in completion:
-                if chunk.usage:
-                    usage = chunk.usage.model_dump()
-                chunks.append(chunk)
-                if chunk.choices and chunk.choices[0].delta:
-                    for tool_call in chunk.choices[0].delta.tool_calls or []:
-                        if tool_call.function.arguments is None:
-                            tool_call.function.arguments = ""
-                        idx = _streamed_tool_call_index(tool_calls, tool_call)
-                        if idx not in tool_calls:
-                            tool_calls[idx] = tool_call
-                            yield StreamEvent(
-                                type="tool_call_name",
-                                chunk=tool_call.function.name or "",
-                                tool_call_id=tool_call.id,
-                            )
-                        else:
-                            tool_calls[
-                                idx
-                            ].function.arguments += tool_call.function.arguments
-                        if tool_call.function.arguments:
-                            yield StreamEvent(
-                                type="tool_call_args",
-                                chunk=tool_call.function.arguments,
-                                tool_call_id=tool_calls[idx].id,
-                            )
-                try:
-                    content = chunk.choices[0].delta.content
-                except IndexError:
-                    content = None
-                if content:
-                    yield StreamEvent(type="text", chunk=content)
+            ) as raw:
+                completion = await raw.parse(to=_AsyncChatStream)
+                chunks = []
+                tool_calls: dict[int, Any] = {}
+                async for chunk in completion:
+                    if chunk.usage:
+                        usage = chunk.usage.model_dump()
+                    chunks.append(chunk)
+                    if chunk.choices and chunk.choices[0].delta:
+                        for tool_call in chunk.choices[0].delta.tool_calls or []:
+                            if tool_call.function.arguments is None:
+                                tool_call.function.arguments = ""
+                            idx = _streamed_tool_call_index(tool_calls, tool_call)
+                            if idx not in tool_calls:
+                                tool_calls[idx] = tool_call
+                                yield StreamEvent(
+                                    type="tool_call_name",
+                                    chunk=tool_call.function.name or "",
+                                    tool_call_id=tool_call.id,
+                                )
+                            else:
+                                tool_calls[
+                                    idx
+                                ].function.arguments += tool_call.function.arguments
+                            if tool_call.function.arguments:
+                                yield StreamEvent(
+                                    type="tool_call_args",
+                                    chunk=tool_call.function.arguments,
+                                    tool_call_id=tool_calls[idx].id,
+                                )
+                    try:
+                        content = chunk.choices[0].delta.content
+                    except IndexError:
+                        content = None
+                    if content:
+                        yield StreamEvent(type="text", chunk=content)
+            response.response_json = _chat_response_json(chunks, completion.saw_done)
             if tool_calls:
                 for value in tool_calls.values():
                     response.add_tool_call(
@@ -1885,7 +1892,6 @@ class AsyncChat(_Shared, AsyncKeyModel):
                             arguments=_tool_call_arguments(value.function.arguments),
                         )
                     )
-            response.response_json = remove_dict_none_values(combine_chunks(chunks))
         else:
             completion = await client.chat.completions.create(
                 model=self.model_name or self.model_id,
@@ -3316,6 +3322,13 @@ class Completion(Chat):
 
 def not_nulls(data) -> dict:
     return {key: value for key, value in data if value is not None}
+
+
+def _chat_response_json(chunks: list, saw_done: bool) -> dict:
+    combined = combine_chunks(chunks)
+    if combined["finish_reason"] is None and not saw_done:
+        raise llm.ModelError("Chat stream ended without a finish reason or [DONE]")
+    return remove_dict_none_values(combined)
 
 
 def combine_chunks(chunks: list) -> dict:
