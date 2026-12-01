@@ -2521,19 +2521,17 @@ def models_list(options, async_, schemas, tools, json_, query, model_ids):
     for model_with_aliases in get_models_with_aliases():
         if async_ and not model_with_aliases.async_model:
             continue
+        model = model_with_aliases.async_model if async_ else model_with_aliases.model
         # Only show models where every provided query string matches
         if query and not all(model_with_aliases.matches(q) for q in query):
             continue
         if model_ids and not model_matches_id_or_alias(model_with_aliases, model_ids):
             continue
-        if schemas and not model_with_aliases.model.supports_schema:
+        if schemas and not model.supports_schema:
             continue
-        if tools and not model_with_aliases.model.supports_tools:
+        if tools and not model.supports_tools:
             continue
         if json_:
-            model = (
-                model_with_aliases.async_model if async_ else model_with_aliases.model
-            )
             model_json = {
                 "model_id": model.model_id,
                 "aliases": model_with_aliases.aliases,
