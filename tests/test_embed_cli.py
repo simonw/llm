@@ -599,10 +599,15 @@ def test_embed_multi_file_input(
 
 
 @pytest.mark.parametrize(
-    "files_option", [["--files", "input files"], ["--files=input files"]]
+    "command,files_option",
+    [
+        (["embed-multi"], ["--files", "input files"]),
+        (["embed-multi"], ["--files=input files"]),
+        (["--", "embed-multi"], ["--files", "input files"]),
+    ],
 )
 def test_embed_multi_globs_from_command_line(
-    files_option, tmp_path, monkeypatch, db_factory
+    command, files_option, tmp_path, monkeypatch, db_factory
 ):
     monkeypatch.chdir(tmp_path)
     directory = tmp_path / "input files"
@@ -618,7 +623,7 @@ def test_embed_multi_globs_from_command_line(
         "argv",
         [
             "llm",
-            "embed-multi",
+            *command,
             "docs",
             *files_option,
             "*.txt",
@@ -639,6 +644,25 @@ def test_embed_multi_globs_from_command_line(
         "second.txt",
         "third.md",
     }
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shell expansion")
+@pytest.mark.parametrize(
+    "arguments",
+    [["--prefix", "--files", "docs"], ["--", "--files=collection"]],
+)
+def test_embed_multi_expands_input_path_after_literal_files(
+    arguments, tmp_path, monkeypatch, db_factory
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "items.json").write_text('[{"id": "1", "text": "hello"}]')
+    db_path = tmp_path / "embeddings.db"
+    args = ["llm", "embed-multi", "-m", "embed-demo", "-d", str(db_path)]
+    monkeypatch.setattr(sys, "argv", [*args, *arguments, "items*.json"])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("llm", run_name="__main__")
+    assert exc.value.code == 0
+    assert db_factory(str(db_path))["embeddings"].count == 1
 
 
 def test_embed_multi_files_binary_store(db_factory, tmpdir):
