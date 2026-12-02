@@ -191,6 +191,8 @@ def _run_chat(
         if prompt.strip().startswith("!multi"):
             in_multi = True
             bits = prompt.strip().split()
+            # A custom delimiter applies to this !multi only
+            end_token = "!end"
             if len(bits) > 1:
                 end_token = "!end {}".format(" ".join(bits[1:]))
             continue
