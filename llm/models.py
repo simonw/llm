@@ -294,13 +294,24 @@ def _accepts_llm_tool_call(implementation) -> bool:
     return "llm_tool_call" in signature.parameters
 
 
+def _parse_tool_call_arguments(raw_arguments: str | None) -> dict[str, Any]:
+    """Decode a tool argument object, retaining unusable input as raw text."""
+    if not raw_arguments:
+        return {}
+    try:
+        arguments = json.loads(raw_arguments)
+    except json.JSONDecodeError:
+        arguments = None
+    return arguments if isinstance(arguments, dict) else {"_raw": raw_arguments}
+
+
 def _implementation_arguments(tool: "Tool", tool_call: "ToolCall") -> dict:
     """Arguments to invoke a tool implementation with.
 
     Implementations with an explicit ``llm_tool_call`` parameter receive
     the ToolCall object itself - a ``**kwargs`` catch-all does not count.
 
-    Arguments that were not valid JSON arrive as ``{"_raw": ...}``. Raise
+    Arguments that were not JSON objects arrive as ``{"_raw": ...}``. Raise
     instead of passing that on, so the tool does not run with its defaults
     and the model gets an error result.
     """
@@ -1472,10 +1483,7 @@ class _BaseResponse:
             elif fam_first == "tool_call":
                 tool_name = "".join(e.chunk for e in evs if e.type == "tool_call_name")
                 args_str = "".join(e.chunk for e in evs if e.type == "tool_call_args")
-                try:
-                    arguments = json.loads(args_str) if args_str else {}
-                except json.JSONDecodeError:
-                    arguments = {"_raw": args_str}
+                arguments = _parse_tool_call_arguments(args_str)
                 tool_call_id = next(
                     (e.tool_call_id for e in evs if e.tool_call_id), None
                 )
