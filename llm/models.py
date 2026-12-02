@@ -333,6 +333,7 @@ class Toolbox:
     _config: ClassVar[dict[str, Any]] = {}
     _prepared: bool = False
     _async_prepared: bool = False
+    _async_prepare_lock: asyncio.Lock | None = None
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -415,6 +416,16 @@ class Toolbox:
         """
         Over-ride this to perform async setup (and .add_tool() calls) before the toolbox is used.
         """
+
+    async def _prepare_async_once(self):
+        if self._async_prepared:
+            return
+        if self._async_prepare_lock is None:
+            self._async_prepare_lock = asyncio.Lock()
+        async with self._async_prepare_lock:
+            if not self._async_prepared:
+                await self.prepare_async()
+                self._async_prepared = True
 
 
 @dataclass
@@ -2340,6 +2351,19 @@ class AsyncResponse(_BaseResponse):
             elif inspect.isawaitable(callback_func):
                 await callback_func
 
+    async def _prepare_tools(self):
+        toolboxes = [
+            tool for tool in self.prompt._tool_definitions if isinstance(tool, Toolbox)
+        ]
+        if not toolboxes:
+            return
+        for toolbox in toolboxes:
+            await toolbox._prepare_async_once()
+        self.prompt.tools = _wrap_tools(self.prompt._tool_definitions)
+        function_tools, _ = _partition_tools(self.model, self.prompt.tools)
+        if function_tools and not self.model.supports_tools:
+            raise ValueError(f"{self.model} does not support tools")
+
     async def execute_tool_calls(
         self,
         *,
@@ -2359,6 +2383,8 @@ class AsyncResponse(_BaseResponse):
         """
         if tool_calls_list is None:
             tool_calls_list = await self.tool_calls()
+        elif tools is None:
+            await self._prepare_tools()
         effective_tools = _wrap_tools(tools) if tools is not None else self.prompt.tools
         tools_by_name = {
             tool.name: tool for tool in effective_tools if isinstance(tool, Tool)
@@ -2367,11 +2393,8 @@ class AsyncResponse(_BaseResponse):
         # Run async prepare_async() on all Toolbox instances that need it
         for tool_to_prep in tools_by_name.values():
             inst = _get_instance(tool_to_prep.implementation)
-            if isinstance(inst, Toolbox) and not getattr(
-                inst, "_async_prepared", False
-            ):
-                await inst.prepare_async()
-                inst._async_prepared = True
+            if isinstance(inst, Toolbox):
+                await inst._prepare_async_once()
 
         indexed_results: list[tuple[int, ToolResult]] = []
         async_tasks: list[asyncio.Task] = []
@@ -2604,8 +2627,9 @@ class AsyncResponse(_BaseResponse):
             self._iter_chunks = list(self._chunks)  # Make a copy for iteration
         return self
 
-    def _ensure_async_generator(self):
+    async def _ensure_async_generator(self):
         if not hasattr(self, "_generator"):
+            await self._prepare_tools()
             if isinstance(self.model, AsyncModel):
                 self._generator = self.model.execute(
                     self.prompt,
@@ -2639,7 +2663,7 @@ class AsyncResponse(_BaseResponse):
                 return self._iter_chunks.pop(0)
             raise StopAsyncIteration
 
-        self._ensure_async_generator()
+        await self._ensure_async_generator()
         # Skip non-text events — iteration yields only text. Loop until
         # we find a text chunk or the generator is exhausted.
         while True:
@@ -2662,7 +2686,7 @@ class AsyncResponse(_BaseResponse):
 
         self._start = time.monotonic()
         self._start_utcnow = datetime.datetime.now(datetime.timezone.utc)
-        self._ensure_async_generator()
+        await self._ensure_async_generator()
         try:
             while True:
                 try:
@@ -3189,6 +3213,7 @@ class AsyncChainResponse(_BaseChainResponse):
         # Resume: see ChainResponse.responses() - execute trailing
         # unresolved tool calls before the first provider call. This
         # could raise llm.PauseChain.
+        await initial_response._prepare_tools()
         pending_tool_calls = self._pending_tool_calls()
         if pending_tool_calls:
             tool_results = await initial_response.execute_tool_calls(
