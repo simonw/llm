@@ -3769,7 +3769,7 @@ def embed_multi(
                             err=True,
                         )
                     else:
-                        yield {"id": str(relative), "content": content}
+                        yield {"id": relative.as_posix(), "content": content}
 
         expected_length = count_files()
         rows = iterate_files()
