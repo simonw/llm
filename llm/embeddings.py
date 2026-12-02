@@ -246,9 +246,9 @@ class Collection:
                 break
             # Calculate hashes first
             items_and_hashes = [(item, self.content_hash(item[1])) for item in batch]
-            # Skip only IDs whose own content is unchanged.
-            existing_items = {
-                (row["id"], row["content_hash"])
+            # Track content in input order, including changes within this batch.
+            existing_hashes = {
+                row["id"]: row["content_hash"]
                 for row in self.db.query(
                     """
                     select id, content_hash from embeddings
@@ -258,11 +258,12 @@ class Collection:
                     + [item_and_hash[1] for item_and_hash in items_and_hashes],
                 )
             }
-            filtered_batch = [
-                item
-                for item, content_hash in items_and_hashes
-                if (item[0], content_hash) not in existing_items
-            ]
+            filtered_batch = []
+            for item, content_hash in items_and_hashes:
+                if existing_hashes.get(item[0]) == content_hash:
+                    continue
+                filtered_batch.append(item)
+                existing_hashes[item[0]] = content_hash
             embeddings = list(
                 self.model().embed_multi((item[1] for item in filtered_batch), key=key)
             )

@@ -350,6 +350,80 @@ def test_embed_multi_updates_swapped_content(
     assert model.embedded_content == [goodbye, hello, hello, goodbye]
 
 
+@pytest.mark.parametrize("batch_size", (1, 2, 100))
+@pytest.mark.parametrize("with_metadata", (False, True))
+def test_embed_multi_repeated_id_restores_content(
+    db_factory, batch_size, with_metadata
+):
+    collection = llm.Collection("test", db_factory(memory=True), model_id="embed-demo")
+    collection.embed("item", "hello world", store=True)
+    model = collection.model()
+    model.embedded_content.clear()
+    entries = [("item", "goodbye world"), ("item", "hello world")]
+    if with_metadata:
+        collection.embed_multi_with_metadata(
+            [(id, value, {"position": i}) for i, (id, value) in enumerate(entries)],
+            store=True,
+            batch_size=batch_size,
+        )
+    else:
+        collection.embed_multi(entries, store=True, batch_size=batch_size)
+
+    [entry] = collection.similar_by_vector([5, 5] + [0] * 14)
+    assert entry.content == "hello world"
+    assert entry.score == pytest.approx(1.0)
+    assert entry.metadata == ({"position": 1} if with_metadata else None)
+    assert model.embedded_content == ["goodbye world", "hello world"]
+
+
+@pytest.mark.parametrize("batch_size", (1, 2, 100))
+@pytest.mark.parametrize("with_metadata", (False, True))
+@pytest.mark.parametrize("existing", (False, True))
+@pytest.mark.parametrize(
+    "values",
+    (
+        ("hello world", "goodbye world"),
+        ("hello world", "hello world"),
+        ("goodbye world", "goodbye world", "hello world"),
+    ),
+)
+def test_embed_multi_repeated_ids_match_sequential(
+    db_factory, batch_size, with_metadata, existing, values
+):
+    collections = [
+        llm.Collection(name, db_factory(memory=True), model_id="embed-demo")
+        for name in ("sequential", "batched")
+    ]
+    for collection in collections:
+        if existing:
+            collection.embed(
+                "item", "hello world", metadata={"initial": True}, store=True
+            )
+        collection.model().embedded_content.clear()
+    sequential, batched = collections
+    entries = [("item", value) for value in values]
+    # A different ID with the same content must still be stored.
+    entries.insert(1, ("other", "hello world"))
+    entries_with_metadata = [
+        (id, value, {"position": i} if with_metadata else None)
+        for i, (id, value) in enumerate(entries)
+    ]
+    for id, value, metadata in entries_with_metadata:
+        sequential.embed(id, value, metadata=metadata, store=True)
+    if with_metadata:
+        batched.embed_multi_with_metadata(
+            iter(entries_with_metadata), store=True, batch_size=batch_size
+        )
+    else:
+        batched.embed_multi(iter(entries), store=True, batch_size=batch_size)
+
+    assert batched.count() == sequential.count() == 2
+    assert batched.similar_by_vector([5, 5] + [0] * 14) == sequential.similar_by_vector(
+        [5, 5] + [0] * 14
+    )
+    assert batched.model().embedded_content == sequential.model().embedded_content
+
+
 def test_collection_typed_attachments(db_factory):
     model = TypedAttachmentEmbeddingModel()
     collection = llm.Collection("typed", db_factory(memory=True), model=model)
