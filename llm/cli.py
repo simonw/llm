@@ -4417,7 +4417,7 @@ def _parse_yaml_template(name, content):
 def _read_text_file(path: pathlib.Path) -> str:
     "Read a text file as UTF-8, falling back to the locale default encoding"
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         # Not UTF-8 - read it using the default encoding for this system
         return path.read_text()
