@@ -352,14 +352,15 @@ def test_embed_multi_updates_swapped_content(
 
 @pytest.mark.parametrize("batch_size", (1, 2, 100))
 @pytest.mark.parametrize("with_metadata", (False, True))
+@pytest.mark.parametrize("item_ids", (("item", "item"), (1, 1), (1, "1"), ("1", 1)))
 def test_embed_multi_repeated_id_restores_content(
-    db_factory, batch_size, with_metadata
+    db_factory, batch_size, with_metadata, item_ids
 ):
     collection = llm.Collection("test", db_factory(memory=True), model_id="embed-demo")
-    collection.embed("item", "hello world", store=True)
+    collection.embed(item_ids[0], "hello world", store=True)
     model = collection.model()
     model.embedded_content.clear()
-    entries = [("item", "goodbye world"), ("item", "hello world")]
+    entries = [(item_ids[0], "goodbye world"), (item_ids[1], "hello world")]
     if with_metadata:
         collection.embed_multi_with_metadata(
             [(id, value, {"position": i}) for i, (id, value) in enumerate(entries)],
@@ -370,6 +371,7 @@ def test_embed_multi_repeated_id_restores_content(
         collection.embed_multi(entries, store=True, batch_size=batch_size)
 
     [entry] = collection.similar_by_vector([5, 5] + [0] * 14)
+    assert entry.id == str(item_ids[1])
     assert entry.content == "hello world"
     assert entry.score == pytest.approx(1.0)
     assert entry.metadata == ({"position": 1} if with_metadata else None)
@@ -379,6 +381,7 @@ def test_embed_multi_repeated_id_restores_content(
 @pytest.mark.parametrize("batch_size", (1, 2, 100))
 @pytest.mark.parametrize("with_metadata", (False, True))
 @pytest.mark.parametrize("existing", (False, True))
+@pytest.mark.parametrize("item_id", ("item", 1))
 @pytest.mark.parametrize(
     "values",
     (
@@ -388,20 +391,20 @@ def test_embed_multi_repeated_id_restores_content(
     ),
 )
 def test_embed_multi_repeated_ids_match_sequential(
-    db_factory, batch_size, with_metadata, existing, values
+    db_factory, embed_demo, batch_size, with_metadata, existing, item_id, values
 ):
     collections = [
-        llm.Collection(name, db_factory(memory=True), model_id="embed-demo")
+        llm.Collection(name, db_factory(memory=True), model=type(embed_demo)())
         for name in ("sequential", "batched")
     ]
     for collection in collections:
         if existing:
             collection.embed(
-                "item", "hello world", metadata={"initial": True}, store=True
+                item_id, "hello world", metadata={"initial": True}, store=True
             )
         collection.model().embedded_content.clear()
     sequential, batched = collections
-    entries = [("item", value) for value in values]
+    entries = [(item_id, value) for value in values]
     # A different ID with the same content must still be stored.
     entries.insert(1, ("other", "hello world"))
     entries_with_metadata = [

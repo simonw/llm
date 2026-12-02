@@ -239,7 +239,7 @@ class Collection:
         collection_id = self.id
         while True:
             batch = [
-                (id, self._materialize(value), metadata)
+                (str(id), self._materialize(value), metadata)
                 for id, value, metadata in islice(iterator, batch_size)
             ]
             if not batch:
