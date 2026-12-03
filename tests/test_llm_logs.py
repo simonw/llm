@@ -667,6 +667,20 @@ def test_logs_schema(schema_log_path, args, expected):
     assert result.output == expected
 
 
+def test_logs_data_array_preserves_null_rows(db_factory, tmp_path):
+    path = tmp_path / "logs.db"
+    db = db_factory(str(path))
+    migrate(db)
+    values = [1, None, 2]
+    for i, value in enumerate(values):
+        db["responses"].insert(
+            {"id": str(i), "model": "example", "response": json.dumps(value)}
+        )
+    result = CliRunner().invoke(cli, ["logs", "-p", str(path), "--data-array"])
+    assert result.exit_code == 0
+    assert json.loads(result.output) == values
+
+
 def test_logs_schema_data_ids(db_factory, schema_log_path):
     db = db_factory(schema_log_path)
     ulid = ULID.from_timestamp(time.time() + 100)
