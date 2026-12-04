@@ -1963,6 +1963,10 @@ class Response(_BaseResponse):
         response has pending calls but no tool implementations).
         """
         tool_results = []
+        if before_call is None:
+            before_call = cast(BeforeCallSync | None, self.before_call)
+        if after_call is None:
+            after_call = cast(AfterCallSync | None, self.after_call)
         effective_tools = _wrap_tools(tools) if tools is not None else self.prompt.tools
         tools_by_name = {
             tool.name: tool for tool in effective_tools if isinstance(tool, Tool)
@@ -2339,6 +2343,10 @@ class AsyncResponse(_BaseResponse):
         list instead of ``self.prompt.tools`` (used when a rehydrated
         response has pending calls but no tool implementations).
         """
+        if before_call is None:
+            before_call = cast(BeforeCallAsync | None, self.before_call)
+        if after_call is None:
+            after_call = cast(AfterCallAsync | None, self.after_call)
         if tool_calls_list is None:
             tool_calls_list = await self.tool_calls()
         effective_tools = _wrap_tools(tools) if tools is not None else self.prompt.tools

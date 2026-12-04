@@ -121,3 +121,64 @@ def test_chain_on_response_error_stops_before_tools(
         else:
             chain.text()
     assert tools_called == []
+
+
+@pytest.mark.parametrize("async_", (False, True))
+def test_execute_tool_calls_uses_conversation_callbacks(async_):
+    executed = []
+    before_seen = []
+    after_seen = []
+
+    def blocked_tool(target: str) -> str:
+        executed.append(("blocked_tool", target))
+        return f"deleted {target}"
+
+    def allowed_tool(path: str) -> str:
+        executed.append(("allowed_tool", path))
+        return f"read {path}"
+
+    def before(tool, tool_call):
+        before_seen.append(tool_call.name)
+        if tool_call.name == "blocked_tool":
+            raise llm.CancelToolCall("blocked by policy")
+
+    def after(tool, tool_call, tool_result):
+        after_seen.append((tool_call.name, tool_result.output))
+
+    payload = (
+        '{"tool_calls": ['
+        '{"name": "blocked_tool", "arguments": {"target": "db"}}, '
+        '{"name": "allowed_tool", "arguments": {"path": "readme.md"}}'
+        "]}"
+    )
+
+    if async_:
+        model = llm.get_async_model("echo")
+        conv = model.conversation(
+            tools=[blocked_tool, allowed_tool],
+            before_call=before,
+            after_call=after,
+        )
+
+        async def run():
+            response = conv.prompt(payload)
+            return await response.execute_tool_calls()
+
+        results = asyncio.run(run())
+    else:
+        model = llm.get_model("echo")
+        conv = model.conversation(
+            tools=[blocked_tool, allowed_tool],
+            before_call=before,
+            after_call=after,
+        )
+        response = conv.prompt(payload)
+        results = response.execute_tool_calls()
+
+    assert executed == [("allowed_tool", "readme.md")]
+    assert before_seen == ["blocked_tool", "allowed_tool"]
+    assert after_seen == [("allowed_tool", "read readme.md")]
+    assert [r.output for r in results] == [
+        "Cancelled: blocked by policy",
+        "read readme.md",
+    ]
