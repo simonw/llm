@@ -313,8 +313,9 @@ def resolve_schema_input(db, schema_input, load_template):
     # schema_input might be JSON or a filepath or an ID or t:name
     if not schema_input:
         return
-    if schema_input.strip().startswith("t:"):
-        name = schema_input.strip()[2:]
+    stripped = schema_input.strip()
+    if stripped.startswith("t:"):
+        name = stripped[2:]
         schema_object = None
         try:
             template = load_template(name)
@@ -324,24 +325,24 @@ def resolve_schema_input(db, schema_input, load_template):
         if not schema_object:
             raise click.ClickException(f"Template '{name}' has no schema")
         return template.schema_object
-    if schema_input.strip().startswith("{"):
+    if stripped.startswith("{"):
         try:
             return json.loads(schema_input)
         except ValueError:
             pass
-    if " " in schema_input.strip() or "," in schema_input:
+    is_dsl = " " in stripped or "," in schema_input
+    # Keep existing files usable even if their name contains a newline.
+    if not is_dsl and os.path.exists(schema_input):
+        try:
+            return json.loads(pathlib.Path(schema_input).read_text())
+        except ValueError:
+            raise click.ClickException("Schema file contained invalid JSON")
+    if is_dsl or "\n" in stripped:
         # Treat it as schema DSL
         try:
             return schema_dsl(schema_input)
         except ValueError as e:
             raise click.BadParameter(str(e)) from None
-    # Is it a file on disk?
-    path = pathlib.Path(schema_input)
-    if path.exists():
-        try:
-            return json.loads(path.read_text())
-        except ValueError:
-            raise click.ClickException("Schema file contained invalid JSON")
     # Last attempt: is it an ID in the DB?
     try:
         row = db["schemas"].get(schema_input)
