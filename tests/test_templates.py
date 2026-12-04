@@ -645,3 +645,13 @@ def test_templates_edit_invalid_yaml(templates_path, monkeypatch):
     result = runner.invoke(cli, ["templates", "edit", "broken"])
     assert result.exit_code == 1
     assert result.output.startswith("Error: Invalid YAML: ")
+
+
+def test_template_interpolate_empty_string_is_preserved():
+    assert Template.interpolate("", {}) == ""
+    assert Template.interpolate(None, {}) is None
+
+
+def test_template_evaluate_empty_system_is_preserved():
+    template = Template(name="t", prompt="$input", system="")
+    assert template.evaluate("hello", {}) == ("hello", "")
