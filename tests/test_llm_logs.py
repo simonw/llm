@@ -137,14 +137,13 @@ def test_logs_text(log_path, usage):
     assert output == expected
 
 
-def test_logs_text_with_options(db_factory, user_path):
-    """Test that ## Options section appears when options_json is set"""
+def test_logs_with_options(db_factory, user_path):
     log_path = str(user_path / "logs_with_options.db")
     db = db_factory(log_path)
     migrate(db)
     start = datetime.datetime.now(datetime.timezone.utc)
 
-    # Create response with options
+    options = {"thinking_level": "high", "media_resolution": "low", "temperature": 0}
     db["responses"].insert(
         {
             "id": str(monotonic_ulid()).lower(),
@@ -156,9 +155,7 @@ def test_logs_text_with_options(db_factory, user_path):
             "conversation_id": "abc123",
             "input_tokens": 2,
             "output_tokens": 5,
-            "options_json": json.dumps(
-                {"thinking_level": "high", "media_resolution": "low"}
-            ),
+            "options_json": json.dumps(options),
         }
     )
 
@@ -171,6 +168,10 @@ def test_logs_text_with_options(db_factory, user_path):
     assert "## Options\n\n" in output
     assert "- thinking_level: high" in output
     assert "- media_resolution: low" in output
+
+    result = runner.invoke(cli, ["logs", "-s", "-p", log_path], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert yaml.safe_load(result.output)[0]["options"] == options
 
 
 def test_logs_token_usage_details_are_markdown_code(db_factory, user_path):
