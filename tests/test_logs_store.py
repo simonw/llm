@@ -482,6 +482,41 @@ class TestPendingToolCalls:
         )
         assert [call.tool_call_id for call in store.pending_tool_calls(tip)] == ["tc1"]
 
+    def test_partially_completed_batch_can_resume_from_the_log(self, store):
+        def finished() -> str:
+            pytest.fail("The completed tool should not run again")
+
+        def remaining(question: str) -> str:
+            return question.upper()
+
+        pending = ToolCallPart(
+            name="remaining",
+            arguments={"question": "hello"},
+            tool_call_id="tc2",
+            provider_metadata={"signature": "test"},
+        )
+        tip = store.ensure_chain(
+            [
+                llm.user("Run both tools"),
+                llm.assistant(
+                    ToolCallPart(name="finished", arguments={}, tool_call_id="tc1"),
+                    pending,
+                ),
+                llm.tool_message(
+                    ToolResultPart(name="finished", output="done", tool_call_id="tc1")
+                ),
+            ]
+        )
+
+        assert store.pending_tool_calls(tip) == [pending]
+        history = store.load_chain(tip)
+        output = llm.get_model("echo").chain(
+            None, messages=history, tools=[finished, remaining]
+        )
+        assert json.loads(output.text())["tool_results"] == [
+            {"name": "remaining", "output": "HELLO", "tool_call_id": "tc2"}
+        ]
+
     def test_tool_calls_followed_by_results_are_not_pending(self, store):
         tip = store.ensure_chain(
             [

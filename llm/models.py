@@ -2860,68 +2860,6 @@ def _chain_for_tool_results(prior_response, tool_results, attachments) -> list[A
     return _append_tool_results_to_chain(chain, tool_results, attachments)
 
 
-def _trailing_pending_tool_calls(messages) -> list[ToolCall]:
-    """Find unresolved tool calls at the end of a message history.
-
-    Returns ToolCall objects from the last assistant message containing
-    locally-executable tool_call parts, minus any that already have a
-    matching tool_result in subsequent tool-role messages. Returns []
-    when the history has moved on past those calls (a user/assistant/
-    system message follows them) - resuming only makes sense when the
-    calls are the latest thing that happened.
-
-    Matching uses tool_call_id when present; id-less calls (histories
-    persisted before ids were guaranteed) match results by name, one
-    result consumed per call.
-    """
-    from .parts import ToolCallPart, ToolResultPart
-
-    last_index = None
-    call_parts: list[Any] = []
-    for i, msg in enumerate(messages or []):
-        parts = getattr(msg, "parts", None) or []
-        calls = [
-            p for p in parts if isinstance(p, ToolCallPart) and not p.server_executed
-        ]
-        if getattr(msg, "role", None) == "assistant" and calls:
-            last_index = i
-            call_parts = calls
-    if last_index is None:
-        return []
-
-    results: list[Any] = []
-    for msg in messages[last_index + 1 :]:
-        role = getattr(msg, "role", None)
-        if role == "tool":
-            results.extend(
-                p
-                for p in (getattr(msg, "parts", None) or [])
-                if isinstance(p, ToolResultPart)
-            )
-        else:
-            # Conversation moved on past these calls
-            return []
-
-    matched_ids = {r.tool_call_id for r in results if r.tool_call_id}
-    unmatched_names = [r.name for r in results if not r.tool_call_id]
-    pending = []
-    for part in call_parts:
-        if part.tool_call_id:
-            if part.tool_call_id in matched_ids:
-                continue
-        elif part.name in unmatched_names:
-            unmatched_names.remove(part.name)
-            continue
-        pending.append(
-            ToolCall(
-                name=part.name,
-                arguments=part.arguments or {},
-                tool_call_id=part.tool_call_id,
-            )
-        )
-    return pending
-
-
 class _BaseChainResponse:
     prompt: "Prompt"
     stream: bool
@@ -2972,7 +2910,16 @@ class _BaseChainResponse:
         history."""
         if not self.prompt.tools:
             return []
-        return _trailing_pending_tool_calls(self.prompt.messages)
+        from .parts import _trailing_pending_tool_call_parts
+
+        return [
+            ToolCall(
+                name=part.name,
+                arguments=part.arguments or {},
+                tool_call_id=part.tool_call_id,
+            )
+            for part in _trailing_pending_tool_call_parts(self.prompt.messages)
+        ]
 
     def _resume_prompt(self, tool_results: list[ToolResult]) -> Prompt:
         """The first prompt for a resumed chain: the original history
