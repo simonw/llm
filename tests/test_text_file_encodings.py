@@ -65,3 +65,30 @@ def test_functions_file_with_non_ascii_is_read_as_utf8(
         catch_exceptions=False,
     )
     assert result.exit_code == 0, result.output
+
+
+# Windows Notepad, and PowerShell 5 with "-Encoding utf8", write a UTF-8 BOM.
+BOM = b"\xef\xbb\xbf"
+
+
+def test_fragment_file_with_a_utf8_bom_does_not_keep_the_bom(tmp_path, user_path):
+    fragment_path = tmp_path / "fragment.md"
+    fragment_path.write_bytes(BOM + "مرحبا بالعالم".encode())
+    result = CliRunner().invoke(
+        cli, ["prompt", "-m", "echo", "-f", str(fragment_path)], catch_exceptions=False
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["prompt"] == "مرحبا بالعالم"
+
+
+def test_functions_file_with_a_utf8_bom_is_loaded(tmp_path, user_path):
+    functions_path = tmp_path / "functions.py"
+    functions_path.write_bytes(
+        BOM + b'def greet(name):\n    "Say hello"\n    return f"hello {name}"\n'
+    )
+    result = CliRunner().invoke(
+        cli,
+        ["-m", "echo", "--functions", str(functions_path), "hi"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
