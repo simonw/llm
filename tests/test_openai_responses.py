@@ -837,8 +837,156 @@ def test_responses_input_translation_assistant_text_uses_easy_input_message():
     assert instructions is None
     assert items == [
         {"role": "user", "content": "hello"},
-        {"role": "assistant", "content": "first-ok"},
+        {"type": "message", "role": "assistant", "content": "first-ok"},
         {"role": "user", "content": "what next?"},
+    ]
+
+
+def test_responses_input_translation_replays_reasoning_content():
+    """Open-weight servers (llama-server, gpt-oss hosts) return reasoning
+    as plain ``content`` rather than ``encrypted_content`` and reject a
+    replayed reasoning item that omits it."""
+    from llm.parts import Message, ReasoningPart, TextPart, ToolCallPart
+
+    model = llm.get_model("gpt-5.5")
+    content = [{"type": "reasoning_text", "text": "think"}]
+
+    class FakePrompt:
+        messages = (
+            Message(role="user", parts=[TextPart(text="hello")]),
+            Message(
+                role="assistant",
+                parts=[
+                    ReasoningPart(
+                        text="think",
+                        provider_metadata={
+                            "openai": {"id": "rs_1", "content": content}
+                        },
+                    ),
+                    ToolCallPart(name="add", arguments={}, tool_call_id="call_1"),
+                ],
+            ),
+        )
+
+    items, _ = model._build_responses_input(FakePrompt())
+    assert items[1] == {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [],
+        "content": content,
+    }
+    assert items[2]["type"] == "function_call"
+
+
+def test_responses_input_translation_reasoning_without_content():
+    "OpenAI-style encrypted reasoning is replayed without a content key."
+    from llm.parts import Message, ReasoningPart, TextPart
+
+    model = llm.get_model("gpt-5.5")
+
+    class FakePrompt:
+        messages = (
+            Message(role="user", parts=[TextPart(text="hello")]),
+            Message(
+                role="assistant",
+                parts=[
+                    ReasoningPart(
+                        text="summary",
+                        provider_metadata={
+                            "openai": {"id": "rs_1", "encrypted_content": "enc"}
+                        },
+                    ),
+                    TextPart(text="hi"),
+                ],
+            ),
+        )
+
+    items, _ = model._build_responses_input(FakePrompt())
+    assert items[1] == {
+        "type": "reasoning",
+        "id": "rs_1",
+        "encrypted_content": "enc",
+        "summary": [],
+    }
+
+
+@pytest.mark.parametrize("stream", (False, True))
+def test_responses_round_trips_reasoning_content(httpx2_mock, stream):
+    "Reasoning ``content`` from the first response is sent back on reply."
+    content = [{"type": "reasoning_text", "text": "Let me think"}]
+    output = [
+        {
+            "type": "reasoning",
+            "id": "rs_1",
+            "summary": [],
+            "content": content,
+            "encrypted_content": "",
+            "status": "completed",
+        },
+        {
+            "type": "message",
+            "id": "msg_1",
+            "role": "assistant",
+            "status": "completed",
+            "content": [{"type": "output_text", "text": "hi", "annotations": []}],
+        },
+    ]
+    payload = {
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1,
+        "model": "gpt-5.5",
+        "output": output,
+        "usage": {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8},
+        "status": "completed",
+    }
+    if stream:
+        events = [
+            _responses_sse(
+                "response.output_item.done", {"output_index": 0, "item": output[0]}
+            ),
+            _responses_sse(
+                "response.output_text.delta",
+                {
+                    "item_id": "msg_1",
+                    "output_index": 1,
+                    "content_index": 0,
+                    "delta": "hi",
+                },
+            ),
+            _responses_sse("response.completed", {"response": payload}),
+        ]
+        httpx2_mock.add_response(
+            method="POST",
+            url="https://api.openai.com/v1/responses",
+            stream=IteratorStream(events),
+            headers={"Content-Type": "text/event-stream"},
+        )
+    else:
+        httpx2_mock.add_response(
+            method="POST",
+            url="https://api.openai.com/v1/responses",
+            json=payload,
+            headers={"Content-Type": "application/json"},
+        )
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/responses",
+        json=payload,
+        headers={"Content-Type": "application/json"},
+    )
+
+    model = llm.get_model("gpt-5.5")
+    first = model.prompt("hello", stream=stream, key="test")
+    assert first.text() == "hi"
+    first.reply("again", stream=False, key="test").text()
+
+    second_body = json.loads(httpx2_mock.get_requests()[-1].content)
+    assert second_body["input"] == [
+        {"role": "user", "content": "hello"},
+        {"type": "reasoning", "id": "rs_1", "summary": [], "content": content},
+        {"type": "message", "role": "assistant", "content": "hi"},
+        {"role": "user", "content": "again"},
     ]
 
 
@@ -898,7 +1046,7 @@ def test_responses_reply_sends_prior_assistant_text_as_string(httpx2_mock):
     second_body = json.loads(requests[-1].content)
     assert second_body["input"] == [
         {"role": "user", "content": "Say exactly: first-ok"},
-        {"role": "assistant", "content": "first-ok"},
+        {"type": "message", "role": "assistant", "content": "first-ok"},
         {"role": "user", "content": "Say exactly: followup-ok"},
     ]
 
@@ -1636,7 +1784,7 @@ def test_server_tool_parts_not_replayed_as_function_calls():
     items, _instructions = model._build_responses_input(FakePrompt())
     assert items == [
         {"role": "user", "content": "count"},
-        {"role": "assistant", "content": "STEP ONE"},
-        {"role": "assistant", "content": "DONE"},
+        {"type": "message", "role": "assistant", "content": "STEP ONE"},
+        {"type": "message", "role": "assistant", "content": "DONE"},
         {"role": "user", "content": "thanks"},
     ]
