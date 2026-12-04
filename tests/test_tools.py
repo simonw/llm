@@ -15,6 +15,7 @@ import llm
 from llm import CancelToolCall, cli
 from llm.logs import LogStore
 from llm.migrations import migrate
+from llm.parts import ToolCallPart
 from llm.tools import llm_time
 
 API_KEY = os.environ.get("PYTEST_OPENAI_API_KEY", None) or "badkey"
@@ -510,6 +511,99 @@ async def test_async_toolbox():
     output = await chain_response.text()
     assert '"output": "This was async"' in output
     assert instance.prepared is True
+
+
+class AsyncDynamicTools(llm.Toolbox):
+    def __init__(self):
+        self.preparations = 0
+
+    async def prepare_async(self):
+        self.preparations += 1
+
+        def lookup(number: int) -> str:
+            return f"record:{number}"
+
+        self.add_tool(lookup)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("events", [False, True])
+async def test_async_toolbox_discovers_tools_for_first_request(
+    async_mock_model, events
+):
+    async_mock_model.supports_tools = True
+    toolbox = AsyncDynamicTools()
+    response = async_mock_model.prompt("first", tools=[toolbox])
+    assert toolbox.preparations == 0
+
+    if events:
+        async_mock_model.enqueue(["ok"])
+        assert len([event async for event in response.astream_events()]) == 1
+    else:
+        await response.text()
+    await async_mock_model.prompt("second", tools=[toolbox]).text()
+
+    assert [
+        [tool.name for tool in prompt.tools]
+        for prompt, _, _, _ in async_mock_model.history
+    ] == [["lookup"], ["lookup"]]
+    assert toolbox.preparations == 1
+
+
+@pytest.mark.asyncio
+async def test_async_dynamic_toolbox_resumes_a_pending_call():
+    toolbox = AsyncDynamicTools()
+    message = llm.Message(
+        role="assistant",
+        parts=[
+            ToolCallPart(name="lookup", arguments={"number": 9}, tool_call_id="call-9")
+        ],
+    )
+    chain = llm.get_async_model("echo").chain(messages=[message], tools=[toolbox])
+    await chain.text()
+    assert len(chain._responses) == 1
+    assert chain._responses[0].prompt.tool_results[0].output == "record:9"
+    assert toolbox.preparations == 1
+
+
+@pytest.mark.asyncio
+async def test_async_dynamic_toolbox_prepares_once_for_concurrent_requests(
+    async_mock_model,
+):
+    preparing = asyncio.Event()
+    finish_preparing = asyncio.Event()
+    second_started = asyncio.Event()
+
+    class BlockingTools(AsyncDynamicTools):
+        async def prepare_async(self):
+            preparing.set()
+            await finish_preparing.wait()
+            await super().prepare_async()
+
+    async_mock_model.supports_tools = True
+    toolbox = BlockingTools()
+
+    async def second_request():
+        second_started.set()
+        await async_mock_model.prompt("second", tools=[toolbox]).text()
+
+    first = asyncio.create_task(
+        async_mock_model.prompt("first", tools=[toolbox]).text()
+    )
+    tasks = [first]
+    try:
+        await asyncio.wait_for(preparing.wait(), 2)
+        tasks.append(asyncio.create_task(second_request()))
+        await second_started.wait()
+    finally:
+        finish_preparing.set()
+        await asyncio.gather(*tasks)
+
+    assert toolbox.preparations == 1
+    assert [
+        [tool.name for tool in prompt.tools]
+        for prompt, _, _, _ in async_mock_model.history
+    ] == [["lookup"], ["lookup"]]
 
 
 @pytest.mark.asyncio

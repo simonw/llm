@@ -416,9 +416,9 @@ toolbox.add_tool(my_function, pass_self=True)
 ```
 Without `pass_self=True` the function will be called with only its declared arguments, with no `self` parameter.
 
-If your toolbox needs to run an additional command to figure out what it should register using `.add_tool()` you can implement a `prepare()` method on your toolbox class. This will be called once automatically when the toolbox is first used.
+If your toolbox needs to run an additional command to figure out what it should register using `.add_tool()` you can implement a `prepare()` method on your toolbox class. When you pass the toolbox in `tools=`, LLM calls `prepare()` once per instance before the first synchronous model request, even if the model never calls a tool.
 
-In asynchronous contexts the alternative method `await toolbox.prepare_async()` method will be called before the toolbox is used. You can implement this method on your subclass and use it to run asynchronous operations that discover tools to be registered using `self.add_tool()`.
+In asynchronous contexts, LLM awaits `prepare_async()` once per instance before the first model request that uses the toolbox. You can implement this method on your subclass to discover tools with asynchronous operations and register them using `self.add_tool()`.
 
 If you want to prepare the class in this way such that it can be used in both synchronous and asynchronous contexts, implement both `prepare()` and `prepare_async()` methods.
 
