@@ -1626,6 +1626,42 @@ def test_logs_markdown_renders_reasoning_heading(db_factory, user_path):
     ) in result.output
 
 
+def test_logs_markdown_escapes_html_in_reasoning(db_factory, user_path):
+    """Raw tags in reasoning prose are escaped so they cannot break the
+    surrounding <details> block. Code spans and fenced blocks are untouched."""
+    log_path = str(user_path / "logs_with_reasoning_html.db")
+    db = db_factory(log_path)
+    migrate(db)
+    reasoning = (
+        "Include <title> and </desc> tags, plus <!-- a comment -->.\n"
+        "Inline `<g>` stays, and 1 < 2 stays.\n\n"
+        "```svg\n<svg><title>x</title></svg>\n```\n\n"
+        "After the fence: <style>"
+    )
+    db["responses"].insert(
+        {
+            "id": str(monotonic_ulid()).lower(),
+            "system": None,
+            "prompt": "hi",
+            "response": "answer",
+            "reasoning": reasoning,
+            "model": "mock",
+            "datetime_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "conversation_id": "c1",
+        }
+    )
+    runner = CliRunner()
+    result = runner.invoke(cli, ["logs", "-p", log_path], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert (
+        "<details><summary>Reasoning trace</summary>\n\n"
+        "Include &lt;title> and &lt;/desc> tags, plus &lt;!-- a comment -->.\n"
+        "Inline `<g>` stays, and 1 < 2 stays.\n\n"
+        "```svg\n<svg><title>x</title></svg>\n```\n\n"
+        "After the fence: &lt;style>\n\n</details>\n\n## Response"
+    ) in result.output
+
+
 def test_logs_markdown_omits_reasoning_heading_when_empty(log_path):
     """When reasoning is empty/null, no heading appears (existing
     fixture rows have no reasoning)."""

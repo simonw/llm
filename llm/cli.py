@@ -100,6 +100,40 @@ class FragmentNotFound(Exception):
     pass
 
 
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_CODE_SPAN_OR_TAG_RE = re.compile(r"(`+).+?(?<!`)\1(?!`)|<(?=[A-Za-z/!?])")
+
+
+def _escape_html_outside_code(text):
+    """
+    Escape the < of anything that looks like an HTML tag or comment, leaving
+    Markdown fenced code blocks and inline code spans untouched.
+
+    Used for text that is embedded inside an HTML block in Markdown output,
+    where a stray tag such as <title> would otherwise be parsed as HTML.
+    """
+    lines = []
+    fence = None
+    for line in text.split("\n"):
+        match = _FENCE_RE.match(line)
+        if fence is None:
+            if match:
+                fence = match.group(1)
+            else:
+                line = _CODE_SPAN_OR_TAG_RE.sub(
+                    lambda m: "&lt;" if m.group(0) == "<" else m.group(0), line
+                )
+        elif (
+            match
+            and match.group(1)[0] == fence[0]
+            and len(match.group(1)) >= len(fence)
+            and not line[match.end() :].strip()
+        ):
+            fence = None
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def display_stream_events(events, *, show_reasoning=True):
     """Consume a sync iterator of StreamEvents and write them.
 
@@ -2358,7 +2392,7 @@ def logs_list(
             if row.get("reasoning"):
                 click.echo(
                     "\n## Reasoning\n\n<details><summary>Reasoning trace</summary>\n\n{}\n\n</details>".format(
-                        row["reasoning"].rstrip()
+                        _escape_html_outside_code(row["reasoning"].rstrip())
                     )
                 )
             click.echo("\n## Response\n")
