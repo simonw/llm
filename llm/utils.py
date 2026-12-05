@@ -278,8 +278,9 @@ def output_rows_as_json(rows, nl=False, compact=False, json_cols=()):
     next(next_iter, None)
     first = True
 
-    for row, next_row in itertools.zip_longest(current_iter, next_iter):
-        is_last = next_row is None
+    end = object()
+    for row, next_row in itertools.zip_longest(current_iter, next_iter, fillvalue=end):
+        is_last = next_row is end
         for col in json_cols:
             row[col] = json.loads(row[col])
 
