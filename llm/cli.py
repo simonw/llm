@@ -2124,7 +2124,7 @@ def logs_list(
                     "- **{}**: `{}`  \n{}{}{}".format(
                         tool_result["name"],
                         tool_result["tool_call_id"],
-                        _fenced_block(tool_result["output"]),
+                        _fenced_block(_format_tool_output(tool_result["output"])),
                         (
                             "  \n    **Error**: {}\n".format(tool_result["exception"])
                             if tool_result["exception"]
@@ -4484,6 +4484,13 @@ def _tools_from_code(code_or_path: str) -> list[Tool]:
     return tools
 
 
+def _format_tool_output(output: str) -> str:
+    try:
+        return json.dumps(json.loads(output), indent=2)
+    except (ValueError, RecursionError):
+        return output
+
+
 def _debug_tool_call(_, tool_call, tool_result):
     click.echo(
         click.style(
@@ -4493,18 +4500,13 @@ def _debug_tool_call(_, tool_call, tool_result):
         ),
         err=True,
     )
-    output = ""
     attachments = ""
     if tool_result.attachments:
         attachments += "\nAttachments:\n"
         for attachment in tool_result.attachments:
             attachments += f"  {attachment!r}\n"
 
-    try:
-        output = json.dumps(json.loads(tool_result.output), indent=2)
-    except ValueError:
-        output = tool_result.output
-    output += attachments
+    output = _format_tool_output(tool_result.output) + attachments
     click.echo(
         click.style(
             textwrap.indent(output, "  ") + ("\n" if not tool_result.exception else ""),
