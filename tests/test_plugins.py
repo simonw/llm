@@ -23,8 +23,6 @@ def test_register_commands():
     assert "HelloWorldPlugin" not in plugin_names()
 
     class HelloWorldPlugin:
-        __name__ = "HelloWorldPlugin"
-
         @hookimpl
         def register_commands(self, cli):
             @cli.command(name="hello-world")
@@ -42,6 +40,13 @@ def test_register_commands():
         result = runner.invoke(cli.cli, ["hello-world"])
         assert result.exit_code == 0
         assert result.output == "Hello world!\n"
+
+        result = runner.invoke(cli.cli, ["plugins", "--hook", "register_commands"])
+        assert result.exit_code == 0, result.exception
+        assert {
+            "name": "HelloWorldPlugin",
+            "hooks": ["register_commands"],
+        } in json.loads(result.output)
 
     finally:
         plugins.pm.unregister(name="HelloWorldPlugin")
