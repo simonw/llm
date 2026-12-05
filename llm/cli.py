@@ -350,6 +350,13 @@ class AttachmentError(Exception):
     """Exception raised for errors in attachment resolution."""
 
 
+def _read_attachment_stdin() -> bytes:
+    ctx = click.get_current_context(silent=True)
+    if ctx is not None:
+        ctx.meta["llm.attachment_from_stdin"] = True
+    return sys.stdin.buffer.read()
+
+
 def resolve_attachment(value):
     """
     Resolve an attachment from a string value which could be:
@@ -361,7 +368,7 @@ def resolve_attachment(value):
     Raises AttachmentError if the attachment cannot be resolved.
     """
     if value == "-":
-        content = sys.stdin.buffer.read()
+        content = _read_attachment_stdin()
         # Try to guess type
         mimetype = mimetype_from_string(content)
         if mimetype is None:
@@ -415,7 +422,7 @@ def resolve_attachment_with_type(value: str, mimetype: str) -> Attachment:
     if "://" in value:
         attachment = Attachment(mimetype, None, value, None)
     elif value == "-":
-        content = sys.stdin.buffer.read()
+        content = _read_attachment_stdin()
         attachment = Attachment(mimetype, None, None, content)
     else:
         # Look for file
@@ -435,6 +442,49 @@ def attachment_types_callback(ctx, param, values) -> list[Attachment]:
     for value, mimetype in values:
         collected.append(resolve_attachment_with_type(value, mimetype))
     return collected
+
+
+def _load_templates_with_params(db, names, param, fragment_param, *, stdin_in_use):
+    if fragment_param and not names:
+        raise click.UsageError("--fragment-param requires --template")
+
+    try:
+        templates = [load_template(name) for name in names]
+    except LoadTemplateError as ex:
+        raise click.ClickException(str(ex))
+
+    params = dict(param)
+
+    for name, source in fragment_param:
+
+        if name == "input":
+            raise click.UsageError("'input' is reserved for the prompt input")
+
+        if name in params:
+            raise click.UsageError(f"Multiple values for template parameter '{name}'")
+
+        if not any(name in template.vars() for template in templates):
+            raise click.UsageError(f"No template uses the parameter '{name}'")
+
+        if source == "-":
+            if stdin_in_use or any(
+                "-" in (t.fragments or [])
+                or "-" in (t.system_fragments or [])
+                or "-" in (t.attachments or [])
+                or any(item.value == "-" for item in t.attachment_types or [])
+                for t in templates
+            ):
+                raise click.UsageError("Standard input is already in use")
+            stdin_in_use = True
+
+        try:
+            fragments = resolve_fragments(db, [source])
+        except (FragmentNotFound, httpx2.HTTPError, OSError, UnicodeError) as ex:
+            raise click.ClickException(f"Could not load fragment for '{name}': {ex}")
+
+        params[name] = "\n".join(str(fragment) for fragment in fragments)
+
+    return templates, params
 
 
 def _apply_template(template, prompt, params, system):
@@ -510,6 +560,15 @@ def schema_option(fn):
         help="Schema DSL, JSON schema, filepath or ID",
     )(fn)
     return fn
+
+
+fragment_param_option = click.option(
+    "--fragment-param",
+    type=(str, str),
+    metavar="NAME SOURCE",
+    multiple=True,
+    help="Use a text fragment as a template parameter",
+)
 
 
 def tool_options(fn):
@@ -675,6 +734,7 @@ def cli():
     type=(str, str),
     help="Parameters for template",
 )
+@fragment_param_option
 @click.option("--no-stream", is_flag=True, help="Do not stream output")
 @click.option("-n", "--no-log", is_flag=True, help="Don't log to database")
 @click.option("--log", is_flag=True, help="Log prompt and response to the database")
@@ -732,6 +792,7 @@ def prompt(
     system_fragments,
     template,
     param,
+    fragment_param,
     no_stream,
     no_log,
     log,
@@ -870,6 +931,7 @@ def prompt(
         disallowed_options = []
         for option, var in (
             ("--template", template),
+            ("--fragment-param", fragment_param),
             ("--continue", _continue),
             ("--cid", conversation_id),
         ):
@@ -943,15 +1005,15 @@ def prompt(
         )
         return
 
-    if template:
-        params = dict(param)
-        template_objs = []
-        for template_name in template:
-            try:
-                template_objs.append(load_template(template_name))
-            except LoadTemplateError as ex:
-                raise click.ClickException(str(ex))
-
+    template_objs, params = _load_templates_with_params(
+        db,
+        template,
+        param,
+        fragment_param,
+        stdin_in_use="-" in (*fragments, *system_fragments)
+        or click.get_current_context().meta.get("llm.attachment_from_stdin", False),
+    )
+    if template_objs:
         # Prepend list-valued fields in template order, ahead of CLI values
         for template_obj in reversed(template_objs):
             if template_obj.fragments:
@@ -1227,6 +1289,7 @@ def prompt(
     type=(str, str),
     help="Parameters for template",
 )
+@fragment_param_option
 @click.option(
     "options",
     "-o",
@@ -1257,6 +1320,7 @@ def chat(
     system_fragments,
     template,
     param,
+    fragment_param,
     options,
     no_stream,
     hide_reasoning,
@@ -1293,13 +1357,11 @@ def chat(
     if conversation_tools := _get_conversation_tools(conversation, tools):
         tools = conversation_tools
 
-    template_obj = None
-    if template:
-        params = dict(param)
-        try:
-            template_obj = load_template(template)
-        except LoadTemplateError as ex:
-            raise click.ClickException(str(ex))
+    template_objs, params = _load_templates_with_params(
+        db, [template] if template else [], param, fragment_param, stdin_in_use=True
+    )
+    template_obj = template_objs[0] if template_objs else None
+    if template_obj:
         if model_id is None and template_obj.model:
             model_id = template_obj.model
         tools, python_tools = _merge_template_tools(template_obj, tools, python_tools)

@@ -4,6 +4,7 @@ from unittest.mock import ANY
 
 import httpx2
 import pytest
+import yaml
 from click.testing import CliRunner
 
 import llm
@@ -115,6 +116,39 @@ def test_prompt_attachment_empty(mock_model, tmp_path, source):
     )
     assert result.exit_code == 2, result.output
     assert f"Could not determine mimetype of {name}" in result.output
+    assert mock_model.history == []
+
+
+@pytest.mark.parametrize(
+    "args,template_attachments",
+    (
+        (["-a", "-", "--fragment-param", "code", "-"], {}),
+        (["--fragment-param", "code", "-", "-a", "-"], {}),
+        (["--at", "-", "image/png", "--fragment-param", "code", "-"], {}),
+        (["--fragment-param", "code", "-", "--at", "-", "image/png"], {}),
+        (["--fragment-param", "code", "-"], {"attachments": ["-"]}),
+        (
+            ["--fragment-param", "code", "-"],
+            {"attachment_types": [{"value": "-", "type": "image/png"}]},
+        ),
+    ),
+)
+def test_fragment_param_and_attachment_read_stdin(
+    templates_path, mock_model, args, template_attachments
+):
+    (templates_path / "check.yaml").write_text(
+        yaml.safe_dump({"prompt": "Check [$code]", **template_attachments}), "utf-8"
+    )
+
+    result = CliRunner().invoke(
+        cli.cli,
+        ["-m", "mock", "-t", "check", *args],
+        input=TINY_PNG,
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 2
+    assert "Standard input is already in use" in result.output
     assert mock_model.history == []
 
 

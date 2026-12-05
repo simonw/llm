@@ -256,7 +256,7 @@ schema_object:
 
 Templates that work against the user's normal prompt input (content that is either piped to the tool via standard input or passed as a command-line argument) can use the `$input` variable.
 
-You can use additional named variables. These will then need to be provided using the `-p/--param` option when executing the template.
+Use `-p/--param` to supply text for a named variable when running the template.
 
 Here's an example YAML template called `recipe`, which you can create using `llm templates edit recipe`:
 
@@ -291,6 +291,35 @@ curl -s 'https://til.simonwillison.net/macos/imovie-slides-and-audio' | \
 I got this:
 
 > My previous test subject seemed to have learned something new about iMovie. They exported keynote slides as individual images [...] Quite impressive for a human.
+
+#### Using fragments as template variables
+
+With `llm prompt` or `llm chat`, use `--fragment-param NAME SOURCE` to put the text of a {ref}`fragment <fragments>` at `$NAME` in a prompt or system prompt. Save this example as `model-admin.yaml`.
+
+```yaml
+prompt: |
+    Write a ModelAdmin for the new model, following the example.
+
+    Example model:
+    $example_model
+
+    Example ModelAdmin:
+    $example_admin
+
+    New model:
+    $new_model
+```
+
+Run it with the paths to your three Python files.
+
+```bash
+llm -t ./model-admin.yaml \
+  --fragment-param example_model examples/models.py \
+  --fragment-param example_admin examples/admin.py \
+  --fragment-param new_model shop/models.py
+```
+
+You can also supply a fragment alias, hash, URL or plugin reference. For `llm prompt`, use `-` as the source to read the fragment from standard input and pass any prompt text as an argument. In chat, standard input is reserved for the conversation. The inserted text becomes part of the rendered prompt in the log.
 
 (prompt-default-parameters)=
 

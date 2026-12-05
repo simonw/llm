@@ -7,6 +7,39 @@ import llm.cli
 from llm.logs import LogStore, merged_log_rows
 
 
+def test_chat_fragment_param_across_turns(templates_path, tmp_path, mock_model):
+    (templates_path / "check.yaml").write_text(
+        "prompt: '$task [$code] $input'", "utf-8"
+    )
+    path = tmp_path / "code.txt"
+    path.write_text("example", "utf-8")
+
+    result = CliRunner().invoke(
+        llm.cli.cli,
+        [
+            "chat",
+            "-t",
+            "check",
+            "-m",
+            "mock",
+            "-p",
+            "task",
+            "Review",
+            "--fragment-param",
+            "code",
+            str(path),
+        ],
+        input="first\nsecond\nquit\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [prompt.prompt for prompt, _, _, _ in mock_model.history] == [
+        "Review [example] first",
+        "Review [example] second",
+    ]
+
+
 @pytest.mark.xfail(sys.platform == "win32", reason="Expected to fail on Windows")
 def test_chat_template_system_only_no_duplicate_prompt(
     mock_model, logs_db, templates_path
