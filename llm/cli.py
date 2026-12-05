@@ -905,7 +905,9 @@ def prompt(
         if system_fragments:
             to_save["system_fragments"] = list(system_fragments)
         if python_tools:
-            to_save["functions"] = "\n\n".join(python_tools)
+            to_save["functions"] = "\n\n".join(
+                _functions_code(code_or_path) for code_or_path in python_tools
+            )
         if tools:
             to_save["tools"] = list(tools)
         if attachments:
@@ -4462,15 +4464,21 @@ def load_template(name: str) -> Template:
     return template_obj
 
 
+def _functions_code(code_or_path: str) -> str:
+    "Return the Python code for a --functions value, reading it if it is a path"
+    if "\n" not in code_or_path and code_or_path.endswith(".py"):
+        try:
+            return _read_text_file(pathlib.Path(code_or_path))
+        except FileNotFoundError:
+            raise click.ClickException(f"File not found: {code_or_path}")
+    return code_or_path
+
+
 def _tools_from_code(code_or_path: str) -> list[Tool]:
     """
     Treat all Python functions in the code as tools
     """
-    if "\n" not in code_or_path and code_or_path.endswith(".py"):
-        try:
-            code_or_path = _read_text_file(pathlib.Path(code_or_path))
-        except FileNotFoundError:
-            raise click.ClickException(f"File not found: {code_or_path}")
+    code_or_path = _functions_code(code_or_path)
     namespace: dict[str, Any] = {}
     tools = []
     try:
