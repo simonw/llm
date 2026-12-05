@@ -3776,7 +3776,15 @@ def embed_multi(
         rows = iterate_files()
     elif sql:
         rows = db.query(sql)
-        count_sql = f"select count(*) as c from ({sql})"
+        count_query = sql
+        if sqlite3.complete_statement(sql):
+            # A statement terminator is allowed in the input, but not in a subquery.
+            for match in re.finditer(";", sql):
+                if sqlite3.complete_statement(sql[: match.end()]):
+                    count_query = sql[: match.start()]
+                    break
+        # Put the closing parenthesis on a new line in case the query ends with --.
+        count_sql = f"select count(*) as c from ({count_query}\n)"
         expected_length = next(db.query(count_sql))["c"]
     else:
 
