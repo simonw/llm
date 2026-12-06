@@ -2,6 +2,7 @@ import json
 
 import pytest
 from click.testing import CliRunner
+from pytest_httpx2 import IteratorStream
 
 import llm
 from llm.cli import cli
@@ -793,3 +794,86 @@ def test_chat_completion_without_usage_sync_and_async(
     turn = next(db["turns"].rows)
     assert turn["input_tokens"] is None
     assert turn["output_tokens"] is None
+
+
+def _chat_chunks(deltas, *, include_finish_reason_field=True, send_done=False):
+    "Build the SSE bytes for a chat completions stream."
+    for delta in deltas:
+        choice = {"index": 0, "delta": delta}
+        if include_finish_reason_field:
+            choice["finish_reason"] = None
+        yield "data: {}\n\n".format(
+            json.dumps(
+                {
+                    "id": "chat-1",
+                    "object": "chat.completion.chunk",
+                    "created": 1695096940,
+                    "model": "gpt-4o-mini",
+                    "choices": [choice],
+                }
+            )
+        ).encode("utf-8")
+    if send_done:
+        yield b"data: [DONE]\n\n"
+
+
+def _truncated_chat_stream(*, include_finish_reason_field=True):
+    # A proxy closes the connection after the text: no finish_reason, no [DONE]
+    return _chat_chunks(
+        [
+            {"role": "assistant", "content": ""},
+            {"content": "The answer is"},
+            {"content": " forty"},
+        ],
+        include_finish_reason_field=include_finish_reason_field,
+        send_done=False,
+    )
+
+
+@pytest.mark.parametrize("async_", (False, True))
+def test_stream_without_finish_reason_warns_on_stderr(httpx2_mock, async_, user_path):
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/chat/completions",
+        stream=IteratorStream(_truncated_chat_stream()),
+        headers={"Content-Type": "text/event-stream"},
+    )
+    runner = CliRunner()
+    args = ["-m", "gpt-4o-mini", "--key", "x", "Say hi"]
+    if async_:
+        args.append("--async")
+    result = runner.invoke(cli, args, catch_exceptions=False)
+    # Partial text is still printed and the exit code is unchanged
+    assert result.exit_code == 0
+    assert result.stdout == "The answer is forty\n"
+    assert "may be truncated" in result.stderr
+
+
+def test_stream_without_finish_reason_field_does_not_warn(httpx2_mock, user_path):
+    # Some OpenAI-compatible servers never send the field at all, so its
+    # absence on its own says nothing about whether the stream was cut short.
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/chat/completions",
+        stream=IteratorStream(
+            _truncated_chat_stream(include_finish_reason_field=False)
+        ),
+        headers={"Content-Type": "text/event-stream"},
+    )
+    runner = CliRunner()
+    result = runner.invoke(
+        cli, ["-m", "gpt-4o-mini", "--key", "x", "Say hi"], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    assert result.stdout == "The answer is forty\n"
+    assert result.stderr == ""
+
+
+def test_complete_stream_does_not_warn(mocked_openai_chat_stream, user_path):
+    runner = CliRunner()
+    result = runner.invoke(
+        cli, ["-m", "gpt-4o-mini", "--key", "x", "Say hi"], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    assert result.stdout == "Hi.\n"
+    assert result.stderr == ""
