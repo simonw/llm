@@ -1155,6 +1155,75 @@ def test_responses_streams_reasoning_summary_text(httpx2_mock):
     assert response.text() == "done"
 
 
+def _responses_text_delta(text):
+    return _responses_sse(
+        "response.output_text.delta",
+        {
+            "item_id": "msg_1",
+            "output_index": 0,
+            "content_index": 0,
+            "delta": text,
+            "logprobs": [],
+            "sequence_number": 1,
+        },
+    )
+
+
+def _responses_truncated_stream():
+    # The connection closes after the text, with no terminal event
+    yield _responses_text_delta("The answer is forty")
+
+
+def _responses_completed_stream():
+    yield _responses_text_delta("done")
+    yield _responses_sse(
+        "response.completed",
+        {"response": _text_response_json(text="done")},
+    )
+
+
+def test_responses_stream_without_completed_event_is_incomplete(httpx2_mock):
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/responses",
+        stream=IteratorStream(_responses_truncated_stream()),
+        headers={"Content-Type": "text/event-stream"},
+    )
+    response = llm.get_model("gpt-5.5").prompt("hello", key="test")
+    assert response.text() == "The answer is forty"
+    assert response.incomplete is True
+    # The API never sent the response object, so nothing was recorded
+    assert response.response_json is None
+
+
+@pytest.mark.asyncio
+async def test_async_responses_stream_without_completed_event_is_incomplete(
+    httpx2_mock,
+):
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/responses",
+        stream=IteratorStream(_responses_truncated_stream()),
+        headers={"Content-Type": "text/event-stream"},
+    )
+    response = llm.get_async_model("gpt-5.5").prompt("hello", key="test")
+    assert await response.text() == "The answer is forty"
+    assert response.incomplete is True
+
+
+def test_responses_stream_with_completed_event_is_not_incomplete(httpx2_mock):
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/responses",
+        stream=IteratorStream(_responses_completed_stream()),
+        headers={"Content-Type": "text/event-stream"},
+    )
+    response = llm.get_model("gpt-5.5").prompt("hello", key="test")
+    assert response.text() == "done"
+    assert response.incomplete is False
+    assert response.response_json["status"] == "completed"
+
+
 @pytest.mark.vcr
 def test_responses_basic_non_streaming(vcr):
     model = llm.get_model("gpt-5.5")

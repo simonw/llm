@@ -1205,6 +1205,10 @@ class _BaseResponse:
         self._done = False
         self._tool_calls: list[ToolCall] = []
         self.response_json: dict[str, Any] | None = None
+        # Set by a model that can tell a streamed response stopped before the
+        # provider signalled completion, so truncated output isn't mistaken
+        # for a finished answer.
+        self.incomplete: bool = False
         self.conversation = conversation
         self.attachments: list[Attachment] = []
         self._start: float | None = None

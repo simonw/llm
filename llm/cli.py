@@ -148,6 +148,24 @@ def _display_token_usage(response):
         )
 
 
+def _warn_if_incomplete(response):
+    "Warn on stderr when a streamed response stopped before the model finished."
+    responses = (
+        response._responses if isinstance(response, _BaseChainResponse) else [response]
+    )
+    if any(
+        getattr(response_object, "incomplete", False) for response_object in responses
+    ):
+        click.echo(
+            click.style(
+                "Warning: the response stream ended before the model finished, "
+                "so the text above may be truncated.",
+                fg="yellow",
+            ),
+            err=True,
+        )
+
+
 def _run_chat(
     model_label,
     prompt_callback,
@@ -230,6 +248,7 @@ def _run_chat(
             show_reasoning=show_reasoning,
         )
         print()
+        _warn_if_incomplete(response)
         if show_usage:
             _display_token_usage(response)
 
@@ -1143,6 +1162,7 @@ def prompt(
                         show_reasoning=not hide_reasoning,
                     )
                     print()
+                    _warn_if_incomplete(response)
                 else:
                     text = await response.text()
                     if extract or extract_last:
@@ -1160,6 +1180,7 @@ def prompt(
                     show_reasoning=not hide_reasoning,
                 )
                 print()
+                _warn_if_incomplete(response)
             else:
                 text = response.text()
                 if extract or extract_last:

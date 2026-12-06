@@ -1759,7 +1759,7 @@ class Chat(_Shared, KeyModel):
                     # Empty strings are noise (OpenAI's first chunk
                     # with role=assistant has content="").
                     yield StreamEvent(type="text", chunk=content)
-            response.response_json = remove_dict_none_values(combine_chunks(chunks))
+            _finalize_streamed_chat_response(response, chunks)
             if tool_calls:
                 for value in tool_calls.values():
                     response.add_tool_call(
@@ -1885,7 +1885,7 @@ class AsyncChat(_Shared, AsyncKeyModel):
                             arguments=_tool_call_arguments(value.function.arguments),
                         )
                     )
-            response.response_json = remove_dict_none_values(combine_chunks(chunks))
+            _finalize_streamed_chat_response(response, chunks)
         else:
             completion = await client.chat.completions.create(
                 model=self.model_name or self.model_id,
@@ -2958,6 +2958,9 @@ class Responses(_SharedResponses, KeyModel):
                 yield from self._reasoning_refresh_events(
                     response.response_json, reasoning_done_events
                 )
+            else:
+                # No response.completed event: the stream was cut short.
+                response.incomplete = True
         else:
             completion = client.responses.create(
                 model=self.model_name or self.model_id,
@@ -3211,6 +3214,9 @@ class AsyncResponses(_SharedResponses, AsyncKeyModel):
                     response.response_json, reasoning_done_events
                 ):
                     yield refresh
+            else:
+                # No response.completed event: the stream was cut short.
+                response.incomplete = True
         else:
             completion = await client.responses.create(
                 model=self.model_name or self.model_id,
@@ -3364,6 +3370,32 @@ def combine_chunks(chunks: list) -> dict:
                 combined[key] = value
 
     return combined
+
+
+def _stream_ended_without_finish_reason(chunks: list) -> bool:
+    """True if the stream carried a finish_reason field but never set it.
+
+    OpenAI and compatible servers include ``finish_reason: null`` on every
+    chunk and the real reason on the last one, so a stream that stops early
+    (a proxy or load balancer closing the connection) ends with that field
+    still null. Servers that never send the field at all are left alone,
+    because for them the field carries no signal.
+    """
+    saw_field = False
+    for chunk in chunks:
+        for choice in chunk.choices:
+            if choice.finish_reason is not None:
+                return False
+            if "finish_reason" in getattr(choice, "model_fields_set", ()):
+                saw_field = True
+    return saw_field
+
+
+def _finalize_streamed_chat_response(response, chunks: list) -> None:
+    "Record the combined chunk data, flagging a stream that stopped early."
+    if _stream_ended_without_finish_reason(chunks):
+        response.incomplete = True
+    response.response_json = remove_dict_none_values(combine_chunks(chunks))
 
 
 def redact_data(input_dict):
