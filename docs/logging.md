@@ -193,6 +193,9 @@ To switch to sorting with most recent first, add `-l/--latest`. This can be comb
 llm logs -q 'cheesecake' -l -n 3
 ```
 
+With a search query, `-r/--response` prints just the response text from the first result.
+That is the most relevant match by default, or the newest match with `--latest`.
+
 Search covers both new conversations and history recorded by older versions of LLM.
 
 (logging-filter-id)=
