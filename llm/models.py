@@ -69,6 +69,21 @@ class Usage:
     output: int | None = None
     details: dict[str, Any] | None = None
 
+    @property
+    def cached_input(self) -> int | None:
+        "Number of cached input tokens, if the model reported it."
+        details = self.details or {}
+        cached = details.get("cached_input_tokens")
+        if type(cached) is int:
+            return cached
+        for key in ("input_tokens_details", "prompt_tokens_details"):
+            input_details = details.get(key)
+            if isinstance(input_details, dict):
+                cached = input_details.get("cached_tokens")
+                if type(cached) is int:
+                    return cached
+        return None
+
 
 @dataclass
 class Attachment:
