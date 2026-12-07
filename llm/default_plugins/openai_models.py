@@ -41,6 +41,15 @@ EXTRA_MODELS_FILENAME = "extra-openai-models.yaml"
 OPENAI_DEFAULT_API_BASE = "https://api.openai.com/v1"
 
 
+def _report_rate_limit(response: httpx2.Response) -> None:
+    if response.status_code == 429:
+        click.echo("Rate limit reached (HTTP 429).", err=True)
+
+
+async def _async_report_rate_limit(response: httpx2.Response) -> None:
+    _report_rate_limit(response)
+
+
 def extra_models_path():
     "Path to the extra-openai-models.yaml configuration file"
     return llm.user_dir() / EXTRA_MODELS_FILENAME
@@ -1615,10 +1624,22 @@ class _Shared:
             kwargs["http_client"] = logging_client(async_=async_)
         import openai  # deferred: importing openai adds ~100ms to CLI startup
 
+        show_rate_limits = (
+            "http_client" not in kwargs
+            and click.get_current_context(silent=True) is not None
+        )
         if async_:
-            return openai.AsyncOpenAI(**kwargs)
-        else:
-            return openai.OpenAI(**kwargs)
+            async_client = openai.AsyncOpenAI(**kwargs)
+            if show_rate_limits:
+                async_client._client.event_hooks["response"].append(
+                    _async_report_rate_limit
+                )
+            return async_client
+
+        client = openai.OpenAI(**kwargs)
+        if show_rate_limits:
+            client._client.event_hooks["response"].append(_report_rate_limit)
+        return client
 
     def build_kwargs(self, prompt, stream):
         kwargs = dict(not_nulls(prompt.options))
