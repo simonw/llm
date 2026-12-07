@@ -156,6 +156,20 @@ def test_embed_same_id_same_content_is_noop(collection):
     assert collection.db["embeddings"].count == 2
 
 
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_embed_multi_preserves_last_value_for_repeated_id(collection, batch_size):
+    collection.embed("document", "original document", store=True)
+
+    collection.embed_multi(
+        [("document", "intermediate version"), ("document", "original document")],
+        store=True,
+        batch_size=batch_size,
+    )
+
+    row = next(collection.db["embeddings"].rows_where("id = ?", ["document"]))
+    assert row["content"] == "original document"
+
+
 def test_embed_metadata(collection):
     collection.embed("3", "hello yet again", metadata={"foo": "bar"}, store=True)
     assert collection.db["embeddings"].count == 3
