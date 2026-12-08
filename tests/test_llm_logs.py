@@ -1524,6 +1524,21 @@ def test_logs_legacy_tool_result_attachment_bytes(logs_db):
     assert no_content["content_length"] is None
 
 
+def test_logs_backup_missing_database(user_path, tmp_path):
+    logs_path = user_path / "logs.db"
+    backup_path = tmp_path / "backup.db"
+    assert not logs_path.exists()
+
+    result = CliRunner().invoke(
+        cli, ["logs", "backup", str(backup_path)], catch_exceptions=False
+    )
+
+    assert result.exit_code == 1
+    assert f"Error: No log database found at {logs_path}" in result.output
+    assert not logs_path.exists()
+    assert not backup_path.exists()
+
+
 def test_logs_backup(logs_db, tmp_path, monkeypatch):
     assert not logs_db.tables
     runner = CliRunner()
@@ -1538,6 +1553,10 @@ def test_logs_backup(logs_db, tmp_path, monkeypatch):
     assert result.output.startswith("Backed up ")
     assert result.output.endswith("to backup.db\n")
     assert expected_path.exists()
+
+    result = runner.invoke(cli, ["logs", "--database", str(expected_path), "--json"])
+    assert result.exit_code == 0
+    assert [row["prompt"] for row in json.loads(result.output)] == ["simple prompt"]
 
 
 def test_logs_status_counts_threads_and_turns(logs_db):
