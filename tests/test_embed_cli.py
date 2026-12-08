@@ -346,6 +346,30 @@ def test_similar_errors(args, expected_error, user_path_with_embeddings):
     assert expected_error in result.output
 
 
+def test_similar_rejects_negative_number(user_path_with_embeddings):
+    result = CliRunner().invoke(
+        cli,
+        ["similar", "demo", "-c", "hello world", "-n", "-1"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 2, result.output
+    assert result.stdout == ""
+    assert "Invalid value for '-n' / '--number'" in result.stderr
+
+
+@pytest.mark.parametrize("number,expected_ids", [(0, []), (1, ["1"])])
+def test_similar_respects_number(user_path_with_embeddings, number, expected_ids):
+    result = CliRunner().invoke(
+        cli,
+        ["similar", "demo", "-c", "hello world", "--number", str(number)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert [
+        json.loads(line)["id"] for line in result.output.splitlines()
+    ] == expected_ids
+
+
 def test_similar_by_id_cli(user_path_with_embeddings):
     runner = CliRunner()
     result = runner.invoke(cli, ["similar", "demo", "1"], catch_exceptions=False)
