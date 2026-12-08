@@ -938,6 +938,7 @@ def prompt(
                 indent=4,
                 default_flow_style=False,
                 sort_keys=False,
+                allow_unicode=True,
             ),
             "utf-8",
         )
