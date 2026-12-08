@@ -1,9 +1,12 @@
 import asyncio
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx2
 import pytest
 
 from llm.default_plugins.openai_models import AsyncChat, Chat
+from llm.utils import logging_client
 
 
 @pytest.mark.parametrize("async_", [False, True])
@@ -66,3 +69,43 @@ def test_debug_logging(monkeypatch, capsys, async_, stream):
     assert "request-secret" not in output
     assert "response-secret" not in output
     assert "key-secret" not in output
+
+
+def test_sync_debug_client_releases_keepalive_connection(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    connection_closed = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def finish(self):
+            super().finish()
+            connection_closed.set()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    client = logging_client()
+    try:
+        with client:
+            response = client.get(f"http://127.0.0.1:{server.server_port}/")
+            assert response.json() == {}
+            assert not connection_closed.is_set()
+        assert connection_closed.wait(
+            2
+        ), "Closing the debug client left its connection open"
+    finally:
+        client._transport.transport.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
