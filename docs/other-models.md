@@ -22,6 +22,12 @@ The model will be downloaded and cached the first time you use it.
 
 Check the {ref}`plugin directory <plugin-directory>` for the latest list of available plugins for other models.
 
+### GPU acceleration
+
+LLM does not have a global GPU switch. GPU support and setup depend on the plugin and the software it uses to run the model. If a local model is running on the CPU, start with the plugin's installation instructions in the {ref}`local model plugin directory <plugin-directory-local-models>`.
+
+For example, `llm-ollama` sends requests to an Ollama server. Check [Ollama's hardware support](https://docs.ollama.com/gpu) on the machine running that server, rather than changing how you invoke `llm`.
+
 (openai-compatible-models)=
 
 ## OpenAI-compatible models
