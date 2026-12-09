@@ -1860,7 +1860,7 @@ class Response(_BaseResponse):
 
         self._force()
         # Forward original tools so the next turn can call them again
-        # (mirrors Conversation.prompt's `tools or self.tools` rule).
+        # (mirrors how Conversation.prompt resolves an explicit tools list).
         if "tools" not in kwargs and self.prompt.tools:
             kwargs["tools"] = self.prompt.tools
         if tool_results is None and self._tool_calls:
