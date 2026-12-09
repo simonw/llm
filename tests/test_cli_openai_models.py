@@ -86,6 +86,48 @@ def test_openai_prompt_reports_rate_limit_before_retry(
     assert result.stderr == "Rate limit reached (HTTP 429).\n"
 
 
+def test_openai_embed_reports_rate_limit_before_retry(httpx2_mock, monkeypatch):
+    from openai import _base_client
+
+    url = "https://api.openai.com/v1/embeddings"
+    httpx2_mock.add_response(
+        method="POST",
+        url=url,
+        status_code=429,
+        headers={"Retry-After": "60"},
+        json={"error": {"message": "Rate limit exceeded"}},
+    )
+    httpx2_mock.add_response(
+        method="POST",
+        url=url,
+        status_code=200,
+        json={
+            "object": "list",
+            "data": [{"object": "embedding", "index": 0, "embedding": [0.25, 0.5]}],
+            "model": "text-embedding-3-small",
+            "usage": {"prompt_tokens": 1, "total_tokens": 1},
+        },
+    )
+
+    output_at_retry = []
+
+    def sleep(delay):
+        output_at_retry.append((delay, sys.stderr.buffer.getvalue()))
+
+    monkeypatch.setattr(_base_client, "time", SimpleNamespace(sleep=sleep))
+
+    result = CliRunner().invoke(
+        cli,
+        ["embed", "-m", "3-small", "-c", "hello", "--key", "x"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == [0.25, 0.5]
+    assert output_at_retry == [(60, b"Rate limit reached (HTTP 429).\n")]
+    assert result.stderr == "Rate limit reached (HTTP 429).\n"
+
+
 def test_openai_options_min_max():
     options = {
         "temperature": [0, 2],
