@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import codecs
 import inspect
 import io
 import json
@@ -2156,6 +2157,11 @@ def logs_list(
         current_system = None
         should_show_conversation = True
         seen_tool_hashes = set()
+        unicode_yaml = (
+            short
+            and codecs.lookup(getattr(sys.stdout, "encoding", None) or "ascii").name
+            == "utf-8"
+        )
         for row in rows:
             # annotate_log_rows removes the *_json keys under -t
             options = row.get("options_json")
@@ -2217,7 +2223,13 @@ def logs_list(
                     if row["token_details"]:
                         usage_details["details"] = json.loads(row["token_details"])
                     obj["usage"] = usage_details
-                click.echo(yaml.dump([obj], sort_keys=False).strip())
+                formatted = yaml.dump(
+                    [obj], sort_keys=False, allow_unicode=unicode_yaml
+                )
+                # PyYAML can fold a literal NEL to a space when reading it back.
+                if "\x85" in formatted:
+                    formatted = yaml.dump([obj], sort_keys=False)
+                click.echo(formatted.strip())
                 continue
             # Not short, output Markdown
             click.echo(
