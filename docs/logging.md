@@ -171,6 +171,8 @@ To see logs for a specific conversation based on its ID, use `--cid ID` or `--co
 llm logs --cid 01h82n0q9crqtnzmf13gkyxawg
 ```
 
+If you pass both `-c` and `--cid`, the explicit conversation ID takes precedence.
+
 (logging-search)=
 
 ### Searching the logs
