@@ -996,7 +996,7 @@ def prompt(
         # Load the conversation - loads most recent if no ID provided
         try:
             conversation = load_conversation(
-                conversation_id, async_=async_, database=database
+                conversation_id, async_=async_, database=database, model_id=model_id
             )
         except UnknownModelError as ex:
             raise click.ClickException(str(ex))
@@ -1282,17 +1282,6 @@ def chat(
     db = _cli_database(log_path)
     migrate(db)
 
-    conversation = None
-    if conversation_id or _continue:
-        # Load the conversation - loads most recent if no ID provided
-        try:
-            conversation = load_conversation(conversation_id, database=database)
-        except UnknownModelError as ex:
-            raise click.ClickException(str(ex))
-
-    if conversation_tools := _get_conversation_tools(conversation, tools):
-        tools = conversation_tools
-
     template_obj = None
     if template:
         params = dict(param)
@@ -1302,6 +1291,20 @@ def chat(
             raise click.ClickException(str(ex))
         if model_id is None and template_obj.model:
             model_id = template_obj.model
+
+    conversation = None
+    if conversation_id or _continue:
+        # Load the conversation - loads most recent if no ID provided
+        try:
+            conversation = load_conversation(
+                conversation_id, database=database, model_id=model_id
+            )
+        except UnknownModelError as ex:
+            raise click.ClickException(str(ex))
+
+    if conversation_tools := _get_conversation_tools(conversation, tools):
+        tools = conversation_tools
+    if template_obj:
         tools, python_tools = _merge_template_tools(template_obj, tools, python_tools)
 
     # Figure out which model we are using
@@ -1421,6 +1424,8 @@ def load_conversation(
     conversation_id: str | None,
     async_=False,
     database=None,
+    *,
+    model_id: str | None = None,
 ) -> _BaseConversation | None:
     log_path = pathlib.Path(database) if database else logs_db_path()
     with sqlite_utils.Database(log_path) as db:
@@ -1443,40 +1448,40 @@ def load_conversation(
         try:
             row = cast(sqlite_utils.db.Table, db["conversations"]).get(conversation_id)
         except sqlite_utils.db.NotFoundError:
-            # No legacy record - reconstruct the equivalent from the thread
-            # and its most recent turn's model.
             try:
-                thread_row = cast(sqlite_utils.db.Table, db["threads"]).get(
-                    conversation_id
-                )
+                row = cast(sqlite_utils.db.Table, db["threads"]).get(conversation_id)
             except sqlite_utils.db.NotFoundError:
                 raise click.ClickException(
                     f"No conversation found with id={conversation_id}"
                 )
-            model_match = next(
-                db.query(
-                    "select model from turns where thread_id = ? order by id desc limit 1",
-                    [conversation_id],
-                ),
-                None,
+        # A conversation originally stored in the legacy tables may
+        # have continued with a different model in the new store.
+        latest_turn = next(
+            db.query(
+                "select model from turns where thread_id = ? order by id desc limit 1",
+                [conversation_id],
+            ),
+            None,
+        )
+        stored_model = latest_turn["model"] if latest_turn else row.get("model")
+        if stored_model is None:
+            raise click.ClickException(
+                f"No conversation found with id={conversation_id}"
             )
-            if model_match is None:
-                raise click.ClickException(
-                    f"No conversation found with id={conversation_id}"
-                )
-            row = {
-                "id": conversation_id,
-                "name": thread_row["name"],
-                "model": model_match["model"],
-            }
-        # Inflate that conversation
         conversation_class = AsyncConversation if async_ else Conversation
         response_class = AsyncResponse if async_ else Response
-        conversation = conversation_class.from_row(row)
+        try:
+            conversation = conversation_class.from_row({**row, "model": stored_model})
+        except UnknownModelError:
+            if model_id is None:
+                raise
+            conversation = conversation_class.from_row({**row, "model": model_id})
         for response in db["responses"].rows_where(
             "conversation_id = ?", [conversation_id], order_by="id"
         ):
-            response_obj = response_class.from_row(db, response)
+            response_obj = response_class.from_row(
+                db, response, allow_unavailable_model=True
+            )
             if conversation.responses:
                 previous_response = conversation.responses[-1]
                 # SQLite rows store each response's legacy current-turn inputs
