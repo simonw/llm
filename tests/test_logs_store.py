@@ -1223,6 +1223,33 @@ class TestAttachmentHashing:
             )
         assert store.db["messages"].count == 1
 
+    @pytest.mark.parametrize("file_first", [False, True])
+    @pytest.mark.parametrize("file_content", [None, b""])
+    def test_file_reference_does_not_displace_saved_bytes(
+        self, store, tmp_path, file_first, file_content
+    ):
+        path = tmp_path / "image.png"
+        path.write_bytes(b"original")
+        piped = llm.user("piped", Attachment(type="image/png", content=b"original"))
+        file = llm.user(
+            "file", Attachment(type="image/png", path=str(path), content=file_content)
+        )
+        if file_first:
+            file_tip = store.ensure_chain([file])
+            piped_tip = store.ensure_chain([piped])
+        else:
+            piped_tip = store.ensure_chain([piped])
+            file_tip = store.ensure_chain([file])
+
+        assert store.db["attachments"].count == 1
+        assert store.verify() == []
+        path.write_bytes(b"replacement")
+        saved = store.load_chain(piped_tip)[0].parts[-1].attachment
+        referenced = store.load_chain(file_tip)[0].parts[-1].attachment
+        assert saved.content_bytes() == b"original"
+        assert referenced.content_bytes() == b"replacement"
+        assert store.verify() == [file_tip]
+
     def test_attachment_chain_verifies(self, store, tmp_path):
         path = tmp_path / "x.png"
         path.write_bytes(b"PNG BYTES")
@@ -1311,6 +1338,23 @@ class TestAttachmentHashing:
 
 
 class TestRepeatedAttachments:
+    def test_tool_result_preserves_file_and_stored_sources(self, store, tmp_path):
+        path = tmp_path / "result.txt"
+        path.write_bytes(b"before")
+        result = ToolResultPart(
+            name="read",
+            output="ok",
+            attachments=[
+                Attachment(type="text/plain", path=str(path)),
+                Attachment(type="text/plain", content=b"before"),
+            ],
+        )
+        tip = store.ensure_chain([Message(role="tool", parts=[result])])
+        path.write_bytes(b"after")
+        file, saved = store.load_chain(tip)[0].parts[0].attachments
+        assert file.content_bytes() == b"after"
+        assert saved.content_bytes() == b"before"
+
     def test_a_tool_result_can_carry_the_same_attachment_twice(self, store):
         attachment = Attachment(type="image/png", content=b"PNG BYTES")
         message = Message(

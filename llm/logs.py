@@ -230,19 +230,24 @@ class LogStore:
         # The type key is redundant with the type column; readers put it
         # back from there.
         part_type = payload.pop("type")
-        attachments = _attachments_of(part)
 
         # Large content out of the payload and into the tables that
         # already store it once: fragments for text, attachments for
         # bytes. Both are resolved again on the way back out.
         used_fragments = _encode_text_refs(payload, fragment_map)
-        if attachments:
-            attachment_ids = [
-                ensure_attachment(self.db, attachment) for attachment in attachments
-            ]
-            _encode_attachment_refs(payload, attachment_ids, part_type)
-        else:
-            attachment_ids = []
+        refs = []
+        for attachment in _attachments_of(part):
+            media_type = attachment.resolve_type()
+            ref = {"id": ensure_attachment(self.db, attachment, media_type=media_type)}
+            if attachment.path and not attachment.content and not attachment.url:
+                ref["path"] = attachment.path
+                ref["type"] = media_type
+            refs.append(ref)
+        if refs:
+            if isinstance(part, AttachmentPart):
+                payload["attachment"] = refs[0]
+            else:
+                payload["attachments"] = refs
 
         # Pure literal text lives in its own column - raw, unescaped,
         # never parsed - so prose reads as prose in SQL. Text that
@@ -270,11 +275,11 @@ class LogStore:
             )
             .last_pk
         )
-        for order, attachment_id in enumerate(attachment_ids):
+        for order, ref in enumerate(refs):
             self.db["part_attachments"].insert(
                 {
                     "part_id": part_id,
-                    "attachment_id": attachment_id,
+                    "attachment_id": ref["id"],
                     "order": order,
                 }
             )
@@ -348,11 +353,11 @@ class LogStore:
             _decode_text_refs(payload, fragments)
             # Strip the attachment references before rebuilding, then
             # hang the resolved objects back on.
-            ids = _attachment_ids(payload)
+            refs = _attachment_refs(payload)
             payload.pop("attachment", None)
             payload.pop("attachments", None)
             part = Part.from_dict(payload)
-            _resolve_attachments(part, ids, attachments)
+            _resolve_attachments(part, refs, attachments)
             out.setdefault(row["message_hash"], []).append(part)
         return out
 
@@ -370,7 +375,9 @@ class LogStore:
         }
 
     def _load_attachments(self, payloads: list[dict]) -> dict[str, Any]:
-        ids = sorted({id for payload in payloads for id in _attachment_ids(payload)})
+        ids = sorted(
+            {ref["id"] for payload in payloads for ref in _attachment_refs(payload)}
+        )
         if not ids:
             return {}
         placeholders = ",".join("?" * len(ids))
@@ -725,18 +732,25 @@ class LogStore:
         ]
 
 
-def ensure_attachment(db, attachment) -> str:
+def ensure_attachment(db, attachment, *, media_type=None) -> str:
     "Store an attachment, returning its content-addressed id."
     attachment_id = attachment.id()
-    db["attachments"].insert(
-        {
-            "id": attachment_id,
-            "type": attachment.resolve_type(),
-            "path": attachment.path,
-            "url": attachment.url,
-            "content": attachment.content,
-        },
-        replace=True,
+    # A path can be read again, but stdin and pipe bytes may have no other copy.
+    db.execute(
+        """
+        insert into attachments (id, type, path, url, content) values (?, ?, ?, ?, ?)
+        on conflict(id) do update set
+            type = excluded.type, path = excluded.path, url = excluded.url,
+            content = excluded.content
+        where coalesce(length(attachments.content), 0) = 0 or length(excluded.content) > 0
+        """,
+        [
+            attachment_id,
+            media_type if media_type is not None else attachment.resolve_type(),
+            attachment.path,
+            attachment.url,
+            attachment.content,
+        ],
     )
     return attachment_id
 
@@ -821,37 +835,29 @@ def _fragment_ids(payload: dict) -> list[int]:
     ]
 
 
-def _encode_attachment_refs(
-    payload: dict, attachment_ids: list[str], part_type: str
-) -> None:
-    "Replace inline attachment dicts with their content-addressed ids."
-    if part_type == "attachment":
-        payload["attachment"] = {"id": attachment_ids[0]}
-    elif part_type == "tool_result":
-        payload["attachments"] = [{"id": id} for id in attachment_ids]
-
-
-def _resolve_attachments(part, ids: list[str], attachments: dict[str, Any]) -> None:
-    """Hang the resolved Attachment objects back on a part.
-
-    Done after ``Part.from_dict`` rather than by putting them back into
-    the payload, so the bytes are never round-tripped through base64 and
-    the objects keep the content-addressed id they were stored under.
-    """
-    if not ids:
-        return
-    if isinstance(part, AttachmentPart):
-        part.attachment = attachments[ids[0]]
-    elif isinstance(part, ToolResultPart):
-        part.attachments = [attachments[id] for id in ids]
-
-
-def _attachment_ids(payload: dict) -> list[str]:
+def _attachment_refs(payload: dict) -> list[dict]:
     if payload["type"] == "attachment" and "attachment" in payload:
-        return [payload["attachment"]["id"]]
+        return [payload["attachment"]]
     if payload["type"] == "tool_result":
-        return [ref["id"] for ref in payload.get("attachments") or []]
+        return payload.get("attachments") or []
     return []
+
+
+def _resolve_attachments(part, refs: list[dict], attachments: dict[str, Any]) -> None:
+    """Keep a path-backed part tied to its own file. Older id-only references
+    continue to use the shared attachment row."""
+    if not refs:
+        return
+    resolved = []
+    for ref in refs:
+        stored = attachments[ref["id"]]
+        if "path" in ref:
+            stored = Attachment(_id=ref["id"], path=ref["path"], type=ref["type"])
+        resolved.append(stored)
+    if isinstance(part, AttachmentPart):
+        part.attachment = resolved[0]
+    elif isinstance(part, ToolResultPart):
+        part.attachments = resolved
 
 
 def _dump(value: dict | None) -> str | None:
