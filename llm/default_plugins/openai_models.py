@@ -69,6 +69,13 @@ RETIRED_MODELS = {
     "o1-mini": "2025-10-27",
     "o3-mini": "2026-10-23",
     "o4-mini": "2026-10-23",
+    "o3": "2026-12-11",
+    "gpt-5": "2026-12-11",
+    "gpt-5-mini": "2026-12-11",
+    "gpt-5-nano": "2026-12-11",
+    "gpt-5-2025-08-07": "2026-12-11",
+    "gpt-5-mini-2025-08-07": "2026-12-11",
+    "gpt-5-nano-2025-08-07": "2026-12-11",
     "gpt-5.1-chat-latest": "2026-07-23",
     "gpt-5.2-chat-latest": "2026-08-10",
 }
@@ -246,53 +253,6 @@ def register_models(register):
                 supports_tools=True,
             ),
             aliases=(model_id.replace("gpt-", ""),),
-        )
-    register(
-        Responses(
-            "o3",
-            vision=True,
-            reasoning=True,
-            service_tier=True,
-            supports_schema=True,
-            supports_tools=True,
-        ),
-        AsyncResponses(
-            "o3",
-            vision=True,
-            reasoning=True,
-            service_tier=True,
-            supports_schema=True,
-            supports_tools=True,
-        ),
-    )
-    # GPT-5
-    for model_id in (
-        "gpt-5",
-        "gpt-5-mini",
-        "gpt-5-nano",
-        "gpt-5-2025-08-07",
-        "gpt-5-mini-2025-08-07",
-        "gpt-5-nano-2025-08-07",
-    ):
-        register(
-            Responses(
-                model_id,
-                vision=True,
-                reasoning=True,
-                verbosity=True,
-                service_tier=True,
-                supports_schema=True,
-                supports_tools=True,
-            ),
-            AsyncResponses(
-                model_id,
-                vision=True,
-                reasoning=True,
-                verbosity=True,
-                service_tier=True,
-                supports_schema=True,
-                supports_tools=True,
-            ),
         )
     # GPT-5.1
     register(
