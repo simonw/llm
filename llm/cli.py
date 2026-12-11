@@ -1788,7 +1788,7 @@ def logs_json_for_response_ids(db, ids):
 @click.option(
     "-n",
     "--count",
-    type=int,
+    type=click.IntRange(min=0),
     default=None,
     help="Number of entries to show - defaults to 3, use 0 for all",
 )
