@@ -793,3 +793,60 @@ def test_chat_completion_without_usage_sync_and_async(
     turn = next(db["turns"].rows)
     assert turn["input_tokens"] is None
     assert turn["output_tokens"] is None
+
+
+@pytest.mark.parametrize(
+    "model_id,expected",
+    (
+        (
+            "gpt-4",
+            "Unknown model: gpt-4 (OpenAI shut this model down on 2026-10-23)",
+        ),
+        (
+            "gpt-3.5-turbo-16k",
+            (
+                "Unknown model: gpt-3.5-turbo-16k "
+                "(OpenAI shut this model down on 2026-10-23)"
+            ),
+        ),
+        (
+            "4t",
+            (
+                "Unknown model: 4t (this was an alias for gpt-4-turbo, "
+                "which OpenAI shut down on 2026-10-23)"
+            ),
+        ),
+        ("not-a-model", "Unknown model: not-a-model"),
+    ),
+)
+@pytest.mark.parametrize("async_", (False, True))
+def test_retired_model_error(model_id, expected, async_):
+    get = llm.get_async_model if async_ else llm.get_model
+    with pytest.raises(llm.UnknownModelError) as ex:
+        get(model_id)
+    assert ex.value.args[0] == expected
+
+
+def test_retired_models_are_not_registered():
+    from llm.default_plugins.openai_models import RETIRED_ALIASES, RETIRED_MODELS
+
+    registered = set(llm.get_model_aliases()) | set(llm.get_async_model_aliases())
+    assert not registered & set(RETIRED_MODELS)
+    assert not registered & set(RETIRED_ALIASES)
+    assert set(RETIRED_ALIASES.values()) <= set(RETIRED_MODELS)
+
+
+def test_models_default_retired_model(user_path):
+    result = CliRunner().invoke(cli, ["models", "default", "chatgpt"])
+    assert result.exit_code == 1
+    assert (
+        "Unknown model: chatgpt (this was an alias for gpt-3.5-turbo, "
+        "which OpenAI shut down on 2026-10-23)"
+    ) in result.output
+
+
+def test_retired_model_can_be_configured_as_extra_model(user_path):
+    (user_path / "extra-openai-models.yaml").write_text(
+        "- model_id: gpt-4\n  model_name: gpt-4\n", "utf-8"
+    )
+    assert llm.get_model("gpt-4").model_id == "gpt-4"

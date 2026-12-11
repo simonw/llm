@@ -313,6 +313,23 @@ class UnknownModelError(KeyError):
     pass
 
 
+def _unknown_model_message(name: str) -> str:
+    "Error message for an unknown model, noting if it is one that was retired"
+    from .default_plugins.openai_models import RETIRED_ALIASES, RETIRED_MODELS
+
+    message = "Unknown model: " + name
+    model_id = RETIRED_ALIASES.get(name, name)
+    shutdown_date = RETIRED_MODELS.get(model_id)
+    if shutdown_date is None:
+        return message
+    if model_id != name:
+        return (
+            f"{message} (this was an alias for {model_id}, "
+            f"which OpenAI shut down on {shutdown_date})"
+        )
+    return f"{message} (OpenAI shut this model down on {shutdown_date})"
+
+
 def get_models() -> list[Model]:
     "Get all registered models"
     models_with_aliases = get_models_with_aliases()
@@ -341,7 +358,7 @@ def get_async_model(name: str | None = None) -> AsyncModel:
         if sync_model:
             raise UnknownModelError("Unknown async model (sync model exists): " + name)
         else:
-            raise UnknownModelError("Unknown model: " + name)
+            raise UnknownModelError(_unknown_model_message(name))
 
 
 def get_model(name: str | None = None, _skip_async: bool = False) -> Model:
@@ -362,7 +379,7 @@ def get_model(name: str | None = None, _skip_async: bool = False) -> Model:
         if async_model:
             raise UnknownModelError("Unknown model (async model exists): " + name)
         else:
-            raise UnknownModelError("Unknown model: " + name)
+            raise UnknownModelError(_unknown_model_message(name))
 
 
 def get_key(

@@ -38,6 +38,57 @@ from llm.utils import (
 )
 
 EXTRA_MODELS_FILENAME = "extra-openai-models.yaml"
+
+# Models that LLM used to register and that OpenAI has since shut down,
+# mapped to their shutdown date. These are no longer registered - this
+# table is only used to explain why, when someone asks for one of them.
+# Dates are from https://developers.openai.com/api/docs/deprecations
+RETIRED_MODELS = {
+    "gpt-3.5-turbo": "2026-10-23",
+    "gpt-3.5-turbo-16k": "2026-10-23",
+    "gpt-3.5-turbo-instruct": "2026-09-28",
+    "gpt-4": "2026-10-23",
+    "gpt-4-32k": "2025-06-06",
+    "gpt-4-1106-preview": "2026-10-23",
+    "gpt-4-0125-preview": "2026-03-26",
+    "gpt-4-turbo-preview": "2026-03-26",
+    "gpt-4-turbo": "2026-10-23",
+    "gpt-4-turbo-2024-04-09": "2026-10-23",
+    "gpt-4.1-nano": "2026-10-23",
+    "gpt-4.5-preview": "2025-07-14",
+    "gpt-4.5-preview-2025-02-27": "2025-07-14",
+    "chatgpt-4o-latest": "2026-02-17",
+    "gpt-4o-audio-preview": "2026-05-07",
+    "gpt-4o-audio-preview-2024-10-01": "2025-10-10",
+    "gpt-4o-audio-preview-2024-12-17": "2026-05-07",
+    "gpt-4o-mini-audio-preview": "2026-05-07",
+    "gpt-4o-mini-audio-preview-2024-12-17": "2026-05-07",
+    "o1": "2026-10-23",
+    "o1-2024-12-17": "2026-10-23",
+    "o1-preview": "2025-07-28",
+    "o1-mini": "2025-10-27",
+    "o3-mini": "2026-10-23",
+    "o4-mini": "2026-10-23",
+    "gpt-5.1-chat-latest": "2026-07-23",
+    "gpt-5.2-chat-latest": "2026-08-10",
+}
+
+# Aliases that LLM used to provide for those models
+RETIRED_ALIASES = {
+    "3.5": "gpt-3.5-turbo",
+    "chatgpt": "gpt-3.5-turbo",
+    "3.5-16k": "gpt-3.5-turbo-16k",
+    "chatgpt-16k": "gpt-3.5-turbo-16k",
+    "3.5-instruct": "gpt-3.5-turbo-instruct",
+    "chatgpt-instruct": "gpt-3.5-turbo-instruct",
+    "4": "gpt-4",
+    "gpt4": "gpt-4",
+    "4-32k": "gpt-4-32k",
+    "4-turbo": "gpt-4-turbo",
+    "4t": "gpt-4-turbo",
+    "gpt-4.5": "gpt-4.5-preview",
+    "chatgpt-4o": "chatgpt-4o-latest",
+}
 OPENAI_DEFAULT_API_BASE = "https://api.openai.com/v1"
 
 

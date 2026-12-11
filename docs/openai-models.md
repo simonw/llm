@@ -232,6 +232,20 @@ The vector size of the supported OpenAI embedding models are as follows:
 
 OpenAI has shut down the completion models that LLM used to include, such as `gpt-3.5-turbo-instruct`. Other servers may still offer [the completions API](https://platform.openai.com/docs/api-reference/completions/create): to use one, {ref}`configure the model <openai-extra-models>` with `completion: true`.
 
+(openai-retired-models)=
+
+## Retired OpenAI models
+
+OpenAI [shut down older models](https://developers.openai.com/api/docs/deprecations) from time to time. LLM removes these from its list of models once they have stopped working. If you try to use one that has been removed, the error message will tell you the date that OpenAI shut it down:
+
+```bash
+llm -m gpt-4 'hello'
+```
+```
+Error: 'Unknown model: gpt-4 (OpenAI shut this model down on 2026-10-23)'
+```
+If you have access to one of these models through another server you can {ref}`add it back yourself <openai-extra-models>`.
+
 (openai-extra-models)=
 
 ## Adding more OpenAI models

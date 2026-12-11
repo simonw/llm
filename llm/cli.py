@@ -2582,8 +2582,8 @@ def models_default(model):
     try:
         model = get_model(model)
         set_default_model(model.model_id)
-    except KeyError:
-        raise click.ClickException(f"Unknown model: {model}")
+    except UnknownModelError as ex:
+        raise click.ClickException(ex.args[0])
 
 
 @cli.group(
