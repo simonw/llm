@@ -8,6 +8,7 @@ paths exercise real registered models with identical behaviour.
 import json
 
 import pytest
+from pydantic import ValidationError
 
 import llm
 
@@ -292,6 +293,80 @@ def test_sync_from_dict_model_override():
     alt = llm.get_model("echo")
     restored = llm.Response.from_dict(json.loads(payload), model=alt)
     assert restored.model is alt
+
+
+def test_sync_from_dict_model_override_drops_incompatible_options():
+    source = llm.get_model("gpt-6-luna")
+    prompt = llm.Prompt(
+        "hello",
+        model=source,
+        options=source.Options(
+            temperature=0.5,
+            reasoning_effort="high",
+            image_detail="original",
+        ),
+    )
+    response = llm.Response(prompt, model=source, stream=False)
+    response._chunks = ["hi"]
+    response._done = True
+    payload = json.dumps(response.to_dict())
+
+    target = llm.get_model("gpt-4o-mini")
+    restored = llm.Response.from_dict(json.loads(payload), model=target)
+    assert restored.model is target
+    assert restored.text() == "hi"
+    assert restored.prompt.options.temperature == 0.5
+    assert restored.prompt.options.image_detail is None
+
+    echo = llm.get_model("echo")
+    restored_echo = llm.Response.from_dict(json.loads(payload), model=echo)
+    follow_up = restored_echo.reply("next")
+    follow_up.text()
+    assert [m.role for m in follow_up.prompt.messages] == [
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert follow_up.prompt.messages[-1].parts[0].text == "next"
+
+
+@pytest.mark.asyncio
+async def test_async_from_dict_model_override_drops_incompatible_options():
+    source = llm.get_async_model("gpt-6-luna")
+    prompt = llm.Prompt(
+        "hello",
+        model=source,
+        options=source.Options(
+            temperature=0.5,
+            reasoning_effort="high",
+            image_detail="original",
+        ),
+    )
+    response = llm.AsyncResponse(prompt, model=source, stream=False)
+    response._chunks = ["hi"]
+    response._done = True
+    payload = json.dumps(response.to_dict())
+
+    target = llm.get_async_model("gpt-4o-mini")
+    restored = llm.AsyncResponse.from_dict(json.loads(payload), model=target)
+    assert restored.model is target
+    assert await restored.text() == "hi"
+    assert restored.prompt.options.temperature == 0.5
+    assert restored.prompt.options.image_detail is None
+
+
+def test_from_dict_same_model_still_validates_options():
+    model = llm.get_model("echo")
+    r = model.prompt("hi")
+    r.text()
+    data = r.to_dict()
+    data["prompt"]["options"] = {"unknown_option": True}
+
+    with pytest.raises(ValidationError):
+        llm.Response.from_dict(data)
+
+    with pytest.raises(ValidationError):
+        llm.Response.from_dict(data, model=model)
 
 
 @pytest.mark.asyncio

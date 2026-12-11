@@ -42,7 +42,7 @@ import inspect
 import json
 from abc import ABC, abstractmethod
 
-from pydantic import BaseModel, ConfigDict, create_model
+from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 from .utils import (
     Fragment,
@@ -1749,6 +1749,30 @@ def _response_to_dict(response: "_BaseResponse") -> ResponseDict:
     return cast(ResponseDict, payload)
 
 
+def _options_for_from_dict(
+    model: "_BaseModel",
+    options_kwargs: dict[str, Any],
+    *,
+    model_overridden: bool,
+) -> "Options":
+    try:
+        return model.Options(**options_kwargs)
+    except ValidationError:
+        if not model_overridden:
+            raise
+    compatible: dict[str, Any] = {}
+    for key, value in options_kwargs.items():
+        try:
+            model.Options(**{key: value})
+        except ValidationError:
+            continue
+        compatible[key] = value
+    try:
+        return model.Options(**compatible)
+    except ValidationError:
+        return model.Options()
+
+
 def _response_from_dict(
     data: ResponseDict,
     cls,
@@ -1759,11 +1783,14 @@ def _response_from_dict(
     """Shared deserializer for Response.from_dict / AsyncResponse.from_dict."""
     from .parts import Message
 
+    model_overridden = False
     if model is None:
         from llm import get_async_model, get_model
 
         getter = get_async_model if async_ else get_model
         model = getter(data["model"])
+    elif data.get("model") not in (None, model.model_id):
+        model_overridden = True
 
     prompt_data = data.get("prompt", {})
     input_messages = [Message.from_dict(m) for m in prompt_data.get("messages", [])]
@@ -1777,7 +1804,9 @@ def _response_from_dict(
         model=model,
         messages=input_messages,
         system=system,
-        options=model.Options(**options_kwargs),
+        options=_options_for_from_dict(
+            model, options_kwargs, model_overridden=model_overridden
+        ),
     )
     response = cls(prompt, model=model, stream=False)
     # Preserve id for audit continuity.
