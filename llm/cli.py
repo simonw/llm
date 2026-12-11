@@ -2043,11 +2043,12 @@ def logs_list(
         # Output as JSON if requested
         output = log_rows_as_json(rows, attachments_by_id)
     elif extract or extract_last:
-        # Extract and return first code block
         for row in rows:
-            output = extract_fenced_code_block(row["response"], last=extract_last)
-            if output is not None:
+            block = extract_fenced_code_block(row["response"], last=extract_last)
+            if block is not None:
+                click.echo(block)
                 break
+        return
     elif response and rows:
         # Just output the last response
         output = rows[-1]["response"]
