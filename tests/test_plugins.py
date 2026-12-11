@@ -3,6 +3,8 @@ import inspect
 import json
 import pathlib
 import re
+import subprocess
+import sys
 from unittest.mock import ANY
 
 import click
@@ -12,6 +14,18 @@ from click.testing import CliRunner
 import llm
 from llm import cli, get_fragment_loaders, get_template_loaders, hookimpl, plugins
 from llm.tools import llm_time, llm_version
+
+
+def test_load_plugins_ignores_whitespace(monkeypatch):
+    monkeypatch.setenv("LLM_LOAD_PLUGINS", " , llm-echo , ")
+    result = subprocess.run(
+        [sys.executable, "-m", "llm", "plugins"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert [plugin["name"] for plugin in json.loads(result.stdout)] == ["llm-echo"]
+    assert result.stderr == ""
 
 
 def test_register_commands():

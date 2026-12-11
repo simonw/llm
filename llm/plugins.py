@@ -31,9 +31,10 @@ def load_plugins():
 
     # Load any plugins specified in LLM_LOAD_PLUGINS")
     if LLM_LOAD_PLUGINS is not None:
-        for package_name in [
-            name for name in LLM_LOAD_PLUGINS.split(",") if name.strip()
-        ]:
+        for name in LLM_LOAD_PLUGINS.split(","):
+            package_name = name.strip()
+            if not package_name:
+                continue
             try:
                 distribution = metadata.distribution(package_name)  # Updated call
                 llm_entry_points = [
