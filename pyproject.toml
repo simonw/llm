@@ -77,7 +77,7 @@ CI = "https://github.com/simonw/llm/actions"
 Changelog = "https://github.com/simonw/llm/releases"
 
 [project.scripts]
-llm = "llm.cli:cli"
+llm = "llm.__main__:main"
 
 [build-system]
 requires = ["setuptools"]
