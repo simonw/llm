@@ -4427,11 +4427,11 @@ def _read_text_file(path: pathlib.Path) -> str:
 def load_template(name: str) -> Template:
     "Load template, or raise LoadTemplateError(msg)"
     if name.startswith(("https://", "http://")):
-        response = httpx2.get(name)
         try:
+            response = httpx2.get(name)
             response.raise_for_status()
-        except httpx2.HTTPStatusError as ex:
-            raise LoadTemplateError(f"Could not load template {name}: {ex}")
+        except httpx2.HTTPError as ex:
+            raise LoadTemplateError(f"Could not load template {name}: {ex}") from ex
         return _parse_yaml_template(name, response.text)
 
     potential_path = pathlib.Path(name)
