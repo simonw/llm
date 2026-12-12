@@ -357,6 +357,41 @@ def test_logs_short(log_path, arg, usage):
     assert output == expected
 
 
+@pytest.mark.parametrize("encoding", ("utf-8", "cp1252"))
+def test_logs_short_shows_unicode(logs_db, mock_model, encoding):
+    system = "Réponds en français"
+    prompt = "日本語と中文 🐦"
+    mock_model.enqueue(["Response"])
+    response = mock_model.prompt(prompt, system=system)
+    response.log_to_db(logs_db)
+
+    result = CliRunner(charset=encoding).invoke(
+        cli, ["logs", "--short"], catch_exceptions=False
+    )
+
+    assert result.exit_code == 0
+    assert (system in result.output) == (encoding == "utf-8")
+    assert (prompt in result.output) == (encoding == "utf-8")
+    row = yaml.safe_load(result.stdout_bytes)[0]
+    assert row["system"] == system
+    assert row["prompt"] == prompt
+
+
+def test_logs_short_preserves_nel_in_tool_result(logs_db, mock_model):
+    output = "before\x85after"
+    mock_model.enqueue(["Response"])
+    response = mock_model.prompt(
+        "Run demo",
+        tool_results=[ToolResult(name="demo", output=output, tool_call_id="tc1")],
+    )
+    response.log_to_db(logs_db)
+
+    result = CliRunner().invoke(cli, ["logs", "--short"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert yaml.safe_load(result.stdout_bytes)[0]["tool_results"] == [f"demo: {output}"]
+
+
 def test_logs_short_always_includes_duration_ms(db_factory, user_path):
     log_path = str(user_path / "logs_short_duration.db")
     db = db_factory(log_path)
