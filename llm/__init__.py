@@ -94,6 +94,7 @@ DEFAULT_MODEL = "gpt-6-luna"
 
 
 def get_plugins(all=False):
+    load_plugins()
     plugins = []
     plugin_to_distinfo = dict(pm.list_plugin_distinfo())
     for plugin in pm.get_plugins():
