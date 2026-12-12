@@ -276,6 +276,33 @@ def test_logs_response_only(args, log_path):
 
 
 @pytest.mark.parametrize(
+    "selectors, expected_prompt",
+    (
+        (["-c"], "newer"),
+        (["--cid", "{cid}"], "older"),
+        (["-c", "--cid", "{cid}"], "older"),
+        (["--conversation", "{cid}", "--current"], "older"),
+    ),
+)
+def test_logs_select_conversation(logs_db, selectors, expected_prompt):
+    runner = CliRunner()
+    for prompt in ("older", "newer"):
+        result = runner.invoke(cli, ["-m", "echo", prompt], catch_exceptions=False)
+        assert result.exit_code == 0
+
+    result = runner.invoke(cli, ["logs", "--json"], catch_exceptions=False)
+    assert result.exit_code == 0
+    older_id = json.loads(result.output)[0]["conversation_id"]
+
+    args = ["logs", "--json"] + [
+        selector.format(cid=older_id) for selector in selectors
+    ]
+    result = runner.invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 0
+    assert [row["prompt"] for row in json.loads(result.output)] == [expected_prompt]
+
+
+@pytest.mark.parametrize(
     "args",
     (
         ["-x"],
