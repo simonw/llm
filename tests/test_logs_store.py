@@ -1247,8 +1247,14 @@ class TestAttachmentHashing:
         saved = store.load_chain(piped_tip)[0].parts[-1].attachment
         referenced = store.load_chain(file_tip)[0].parts[-1].attachment
         assert saved.content_bytes() == b"original"
-        assert referenced.content_bytes() == b"replacement"
-        assert store.verify() == [file_tip]
+        assert referenced.path == str(path)
+        assert referenced.content_bytes() == b"original"
+        assert store.verify() == []
+
+        path.rename(tmp_path / "moved.png")
+        reloaded = store.load_chain(file_tip)[0].parts[-1].attachment
+        assert reloaded.content_bytes() == b"original"
+        assert store.verify() == []
 
     def test_attachment_chain_verifies(self, store, tmp_path):
         path = tmp_path / "x.png"
@@ -1338,7 +1344,9 @@ class TestAttachmentHashing:
 
 
 class TestRepeatedAttachments:
-    def test_tool_result_preserves_file_and_stored_sources(self, store, tmp_path):
+    def test_tool_result_reuses_saved_bytes_with_the_original_types(
+        self, store, tmp_path
+    ):
         path = tmp_path / "result.txt"
         path.write_bytes(b"before")
         result = ToolResultPart(
@@ -1346,14 +1354,16 @@ class TestRepeatedAttachments:
             output="ok",
             attachments=[
                 Attachment(type="text/plain", path=str(path)),
-                Attachment(type="text/plain", content=b"before"),
+                Attachment(type="text/markdown", content=b"before"),
             ],
         )
         tip = store.ensure_chain([Message(role="tool", parts=[result])])
         path.write_bytes(b"after")
         file, saved = store.load_chain(tip)[0].parts[0].attachments
-        assert file.content_bytes() == b"after"
-        assert saved.content_bytes() == b"before"
+        assert file.content_bytes() == saved.content_bytes() == b"before"
+        assert file.resolve_type() == "text/plain"
+        assert saved.resolve_type() == "text/markdown"
+        assert store.verify() == []
 
     def test_a_tool_result_can_carry_the_same_attachment_twice(self, store):
         attachment = Attachment(type="image/png", content=b"PNG BYTES")

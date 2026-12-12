@@ -89,10 +89,9 @@ def _canonical_attachment(attachment) -> dict:
     The content hash is recomputed from the actual bytes every time,
     never taken from Attachment.id()'s cache - that is what lets
     verify() notice that a path-backed file changed after logging.
-    Path-backed attachments keep no copy of their bytes in the store
-    (by design: logs.db does not swallow large media), so their
-    fidelity depends on the file staying put; a changed or deleted
-    file shows up as a broken hash rather than passing silently.
+    A file logged by path does not add its bytes to the store. Unless
+    another attachment supplied the same bytes, a changed or deleted
+    file shows up as a broken hash.
 
     The type participates because the model sees it: identical bytes
     sent as image/png and as text/plain are different requests. URL
@@ -844,15 +843,19 @@ def _attachment_refs(payload: dict) -> list[dict]:
 
 
 def _resolve_attachments(part, refs: list[dict], attachments: dict[str, Any]) -> None:
-    """Keep a path-backed part tied to its own file. Older id-only references
-    continue to use the shared attachment row."""
+    """Use saved bytes when available, keeping each file's path and type."""
     if not refs:
         return
     resolved = []
     for ref in refs:
         stored = attachments[ref["id"]]
         if "path" in ref:
-            stored = Attachment(_id=ref["id"], path=ref["path"], type=ref["type"])
+            stored = Attachment(
+                _id=ref["id"],
+                path=ref["path"],
+                type=ref["type"],
+                content=stored.content,
+            )
         resolved.append(stored)
     if isinstance(part, AttachmentPart):
         part.attachment = resolved[0]
