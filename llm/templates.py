@@ -40,11 +40,12 @@ class Template(BaseModel):
         self._functions_is_trusted = False
 
     def evaluate(
-        self, input: str, params: dict[str, Any] | None = None
+        self, input: str | None, params: dict[str, Any] | None = None
     ) -> tuple[str | None, str | None]:
         """Evaluate the template with the given input and parameters, returning (prompt, system)."""
         params = params or {}
-        params["input"] = input
+        if input is not None:
+            params["input"] = input
         if self.defaults:
             for k, v in self.defaults.items():
                 if k not in params:
