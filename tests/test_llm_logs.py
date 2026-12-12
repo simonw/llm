@@ -276,6 +276,28 @@ def test_logs_response_only(args, log_path):
 
 
 @pytest.mark.parametrize(
+    "args, expected",
+    [
+        ([], "Recent answer about pelicans"),
+        (["-q", "pelicans"], "Top match"),
+        (["-q", "pelicans", "--latest"], "Recent answer about pelicans"),
+    ],
+)
+def test_logs_response_only_search_order(mock_model, logs_db, args, expected):
+    conversation = mock_model.conversation()
+    mock_model.enqueue(["Top match"])
+    conversation.prompt("Write about pelicans").log_to_db(logs_db)
+    mock_model.enqueue(["Recent answer about pelicans"])
+    conversation.prompt("Write about birds").log_to_db(logs_db)
+
+    result = CliRunner().invoke(
+        cli, ["logs", "--response", *args], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    assert result.output == expected + "\n"
+
+
+@pytest.mark.parametrize(
     "args",
     (
         ["-x"],
