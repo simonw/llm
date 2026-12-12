@@ -442,6 +442,13 @@ def schema_dsl(schema_dsl: str, multi: bool = False) -> dict[str, Any]:
             )
         field_name = field_parts[0].strip()
 
+        if len(field_parts) > 2:
+            raise ValueError(
+                f"Invalid schema DSL: field {field!r} has unexpected extra "
+                f"tokens {' '.join(field_parts[2:])!r} - separate fields "
+                "with commas or newlines"
+            )
+
         # Default type is string
         field_type = "string"
 
