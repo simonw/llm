@@ -9,7 +9,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
-from llm import Template, Toolbox, hookimpl, user_dir
+from llm import Attachment, Fragment, Template, Toolbox, hookimpl, user_dir
 from llm.cli import cli
 from llm.plugins import pm
 
@@ -118,6 +118,12 @@ def test_template_nested_validation_error(
         (["hello $foo"], {"prompt": "hello $foo"}, None),
         (["--system", "system"], {"system": "system"}, None),
         (["-t", "template"], None, "--save cannot be used with --template"),
+        pytest.param(
+            ["--fragment-param", "code", "missing.txt"],
+            None,
+            "--save cannot be used with --fragment-param",
+            id="fragment_param",
+        ),
         (["--continue"], None, "--save cannot be used with --continue"),
         (["--cid", "123"], None, "--save cannot be used with --cid"),
         (["--conversation", "123"], None, "--save cannot be used with --cid"),
@@ -466,6 +472,194 @@ def test_execute_prompt_from_template_url(httpx2_mock, template, expected):
         assert json.loads(result.output.strip()) == expected
     else:
         assert result.output.strip() == expected
+
+
+def test_fragment_params_place_each_source_in_its_block(
+    templates_path, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    (templates_path / "admin.yaml").write_text(
+        "prompt: |-\n"
+        "  <example-model>$example</example-model>\n"
+        "  <example-model-admin>${admin}</example-model-admin>\n"
+        "  <model>$target</model>\n"
+        "  ${input}\n"
+        "  $task",
+        "utf-8",
+    )
+    (tmp_path / "example.py").write_text("class Book: ...", "utf-8")
+    (tmp_path / "admin.py").write_text("class BookAdmin: ...", "utf-8")
+    (tmp_path / "target.py").write_text('label = "$input {{ title }}"', "utf-8")
+    (tmp_path / "context.txt").write_text("Django", "utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "-m",
+            "echo",
+            "-t",
+            "admin",
+            "-f",
+            "context.txt",
+            "-p",
+            "task",
+            "Write an admin class.",
+        ]
+        + ["--fragment-param", "target", "target.py"]
+        + ["--fragment-param", "admin", "admin.py"]
+        + ["--fragment-param", "example", "example.py"],
+        input="Use the same style.",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["prompt"] == (
+        "Django\n"
+        "<example-model>class Book: ...</example-model>\n"
+        "<example-model-admin>class BookAdmin: ...</example-model-admin>\n"
+        '<model>label = "$input {{ title }}"</model>\n'
+        "Use the same style.\n"
+        "Write an admin class."
+    )
+
+
+@pytest.mark.parametrize("with_attachment", [False, True])
+def test_fragment_param_loader(templates_path, monkeypatch, with_attachment):
+    def load(argument):
+        fragments = [Fragment(argument + " one"), Fragment(argument + " two")]
+        if with_attachment:
+            fragments.append(Attachment(content=b"image", type="image/png"))
+        return fragments
+
+    monkeypatch.setattr("llm.cli.get_fragment_loaders", lambda: {"sections": load})
+    (templates_path / "summary.yaml").write_text("system: 'Context [$parts]'", "utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "-m",
+            "echo",
+            "-t",
+            "summary",
+            "--fragment-param",
+            "parts",
+            "sections:Part",
+            "Summarize",
+        ],
+        catch_exceptions=False,
+    )
+
+    if with_attachment:
+        assert result.exit_code == 1
+        assert "disallowed attachment" in result.output
+    else:
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["system"] == "Context [Part one\nPart two]"
+
+
+@pytest.mark.parametrize(
+    "args,exit_code,error",
+    (
+        (
+            ["--fragment-param", "code", "missing.txt"],
+            2,
+            "--fragment-param requires --template",
+        ),
+        (
+            ["-t", "check", "--fragment-param", "input", "missing.txt"],
+            2,
+            "'input' is reserved",
+        ),
+        (
+            ["-t", "check", "--fragment-param", "unused", "missing.txt"],
+            2,
+            "unused",
+        ),
+        (
+            [
+                "-t",
+                "check",
+                "-p",
+                "code",
+                "literal",
+                "--fragment-param",
+                "code",
+                "missing.txt",
+            ],
+            2,
+            "Multiple values for template parameter 'code'",
+        ),
+        (
+            ["-t", "check", "--fragment-param", "code", "missing.txt"],
+            1,
+            "Could not load fragment for 'code': Fragment 'missing.txt' not found",
+        ),
+        (
+            ["chat", "-t", "check", "--fragment-param", "code", "-"],
+            2,
+            "Standard input is already in use",
+        ),
+        (
+            ["-t", "check", "-f", "-", "--fragment-param", "code", "-"],
+            2,
+            "Standard input is already in use",
+        ),
+        (
+            [
+                "-t",
+                "check",
+                "--fragment-param",
+                "code",
+                "-",
+                "--fragment-param",
+                "other",
+                "-",
+            ],
+            2,
+            "Standard input is already in use",
+        ),
+    ),
+)
+def test_fragment_param_errors(templates_path, mock_model, args, exit_code, error):
+    (templates_path / "check.yaml").write_text(
+        "prompt: 'Compare $code and $other'", "utf-8"
+    )
+
+    result = CliRunner().invoke(cli, [*args, "-m", "mock"], catch_exceptions=False)
+
+    assert result.exit_code == exit_code
+    assert error in result.output
+    assert not mock_model.history
+
+
+def test_fragment_param_from_stdin(templates_path):
+    (templates_path / "check.yaml").write_text("prompt: '$input [$code]'", "utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        ["-m", "echo", "-t", "check", "--fragment-param", "code", "-", "Review"],
+        input="first line\nsecond line",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["prompt"] == "Review [first line\nsecond line]"
+
+
+def test_fragment_param_http_error(templates_path, httpx2_mock):
+    (templates_path / "check.yaml").write_text("prompt: 'Check $code'", "utf-8")
+    url = "https://example.com/snippet.py"
+    httpx2_mock.add_response(url=url, status_code=404, is_optional=True)
+
+    result = CliRunner().invoke(
+        cli,
+        ["-m", "echo", "-t", "check", "--fragment-param", "code", url],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 1
+    assert "Could not load fragment for 'code'" in result.output
+    assert "404" in result.output
 
 
 def test_execute_prompt_from_template_path(tmp_path):
