@@ -1,6 +1,5 @@
 import json
 import pathlib
-import sys
 from unittest.mock import ANY
 
 import pytest
@@ -805,7 +804,6 @@ def multi_files(tmpdir):
     return db_path, tmpdir / "files"
 
 
-@pytest.mark.xfail(sys.platform == "win32", reason="Expected to fail on Windows")
 @pytest.mark.parametrize("scenario", ("single", "multi"))
 @pytest.mark.parametrize("prepend", (None, "search_document: "))
 def test_embed_multi_files(db_factory, multi_files, scenario, prepend):
