@@ -1250,6 +1250,23 @@ def test_logs_indent_json_tool_result(logs_db, mock_model):
     ) in result.output
 
 
+def test_logs_indent_json_tool_result_keeps_non_ascii(logs_db, mock_model):
+    response = mock_model.prompt(
+        tool_results=[
+            ToolResult(
+                name="weather",
+                output='{"city":"München","temp":"20°C"}',
+                tool_call_id="tc1",
+            )
+        ]
+    )
+    response.log_to_db(logs_db)
+
+    result = CliRunner().invoke(cli, ["logs"], catch_exceptions=False)
+    expected = '    {\n      "city": "München",\n      "temp": "20°C"\n    }\n'
+    assert expected in result.output
+
+
 def test_logs_repeated_tools_use_short_hash(logs_db):
     runner = CliRunner()
     code = textwrap.dedent("""
