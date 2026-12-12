@@ -43,7 +43,7 @@ class Template(BaseModel):
         self, input: str, params: dict[str, Any] | None = None
     ) -> tuple[str | None, str | None]:
         """Evaluate the template with the given input and parameters, returning (prompt, system)."""
-        params = params or {}
+        params = dict(params) if params else {}
         params["input"] = input
         if self.defaults:
             for k, v in self.defaults.items():
@@ -85,9 +85,5 @@ class Template(BaseModel):
 
     @staticmethod
     def extract_vars(string_template: string.Template) -> list[str]:
-        """Extract and return the list of named variable identifiers from a string.Template."""
-        return [
-            match.group("named")
-            for match in string_template.pattern.finditer(string_template.template)
-            if match.group("named")
-        ]
+        """Extract and return the list of variable identifiers from a string.Template."""
+        return string_template.get_identifiers()
