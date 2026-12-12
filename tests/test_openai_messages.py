@@ -544,6 +544,37 @@ def _text_stream_with_reasoning_usage(reasoning_tokens):
     yield b"data: [DONE]\n\n"
 
 
+@pytest.mark.parametrize("cached_tokens", [None, 0, 3])
+def test_stream_reports_cached_input_tokens(httpx2_mock, cached_tokens):
+    usage = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+    if cached_tokens is not None:
+        usage["prompt_tokens_details"] = {
+            "cached_tokens": cached_tokens,
+            "audio_tokens": 0,
+        }
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/chat/completions",
+        stream=IteratorStream(
+            [
+                _sse({"content": "Hello"}, finish_reason="stop"),
+                _sse({}, usage=usage),
+                b"data: [DONE]\n\n",
+            ]
+        ),
+        headers={"Content-Type": "text/event-stream"},
+    )
+    response = llm.get_model("gpt-4o-mini").prompt("hi", key=API_KEY)
+    assert response.text() == "Hello"
+    assert response.usage().cached_input == cached_tokens
+    assert response.usage().input == 5
+    assert response.usage().details == (
+        {"prompt_tokens_details": {"cached_tokens": cached_tokens}}
+        if cached_tokens is not None
+        else {}
+    )
+
+
 class TestReasoningTokenCount:
     def test_redacted_reasoning_part_emitted_when_count_present(self, httpx2_mock):
         httpx2_mock.add_response(

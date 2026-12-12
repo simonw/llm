@@ -1589,9 +1589,12 @@ class _Shared:
         input_tokens = usage.pop("prompt_tokens")
         output_tokens = usage.pop("completion_tokens")
         usage.pop("total_tokens")
-        response.set_usage(
-            input=input_tokens, output=output_tokens, details=simplify_usage_dict(usage)
-        )
+        details = simplify_usage_dict(usage)
+        prompt_details = usage.get("prompt_tokens_details") or {}
+        cached = prompt_details.get("cached_tokens")
+        if type(cached) is int and cached == 0:
+            details.setdefault("prompt_tokens_details", {})["cached_tokens"] = cached
+        response.set_usage(input=input_tokens, output=output_tokens, details=details)
 
     def get_client(self, key, *, async_=False):
         kwargs = {}
