@@ -33,6 +33,7 @@ from .parts import (
     TextPart,
     ToolCallPart,
     ToolResultPart,
+    _trailing_pending_tool_call_parts,
 )
 from .utils import (
     ensure_fragment,
@@ -709,20 +710,9 @@ class LogStore:
 
     # -- pending work --------------------------------------------------
 
-    def pending_tool_calls(self, tip: str | None) -> list[Any]:
-        """Tool calls at the tip of a chain that have no result yet.
-
-        A chain ending in tool calls with nothing after them is a paused
-        conversation waiting to be resumed - it needs no separate record.
-        """
-        chain = self.load_chain(tip)
-        if not chain:
-            return []
-        return [
-            part
-            for part in chain[-1].parts
-            if isinstance(part, ToolCallPart) and not part.server_executed
-        ]
+    def pending_tool_calls(self, tip: str | None) -> list[ToolCallPart]:
+        """Local tool calls with no matching result in the latest turn."""
+        return _trailing_pending_tool_call_parts(self.load_chain(tip))
 
 
 def ensure_attachment(db, attachment) -> str:
