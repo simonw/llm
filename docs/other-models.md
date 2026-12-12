@@ -192,6 +192,18 @@ llm openai endpoint add https://openrouter.ai/api/v1 \
   --supports-tools --vision
 ```
 
+As another hosted OpenAI-compatible example, [Inference.net](https://inference.net) serves open-weight models at `https://api.inference.net/v1` and exposes its live catalog at `/v1/models`:
+
+```bash
+llm keys set inference-net
+llm openai endpoint https://api.inference.net/v1 --models
+llm openai endpoint add https://api.inference.net/v1 \
+  -m deepseek-v4.1-flash-1017 \
+  --alias deepseek-flash \
+  --key inference-net \
+  --supports-tools --supports-schema --vision --reasoning
+```
+
 Only the key named by `api_key_name` is sent to the endpoint. If that key is missing from your stored keys, because it was never set or has since been removed from `keys.json`, running the model fails with a `No key found` error. LLM does not fall back to your OpenAI key.
 
 The other options correspond to keys in the YAML file:
