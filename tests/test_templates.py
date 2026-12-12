@@ -84,6 +84,25 @@ def test_templates_list(templates_path, args):
     )
 
 
+@pytest.mark.parametrize("cwd_entry", ("file", "directory"))
+def test_templates_list_uses_saved_template(
+    templates_path, tmp_path, monkeypatch, cwd_entry
+):
+    (templates_path / "one.yaml").write_text("saved template", encoding="utf-8")
+    cwd = tmp_path / "working"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    if cwd_entry == "file":
+        (cwd / "one").write_text("unrelated local file", encoding="utf-8")
+    else:
+        (cwd / "one").mkdir()
+
+    result = CliRunner().invoke(cli, ["templates", "list"])
+
+    assert result.exit_code == 0, result.exception
+    assert result.output == "one : saved template\n"
+
+
 @pytest.mark.parametrize(
     "content,location",
     (
