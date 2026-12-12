@@ -1720,3 +1720,31 @@ def test_schemas_list_boolean_property(schema_log_path, db_factory, allowed):
         json.loads(db["schemas"].get(SINGLE_ID)["content"])["properties"]["value"]
         is allowed
     )
+
+
+def test_logs_search_preserves_prior_user_parts_with_current_fragment(
+    mock_model, logs_db
+):
+    migrate(logs_db)
+    mock_model.enqueue(["ok"])
+    response = mock_model.prompt(
+        "typed wombats",
+        fragments=["archived badgers"],
+        messages=[user("first", "lemurs")],
+    )
+    response.log_to_db(logs_db)
+    runner = CliRunner()
+    for query, matches in (
+        ("first", True),
+        ("lemurs", True),
+        ("wombats", True),
+        ("badgers", False),
+        ('"first lemurs"', True),
+    ):
+        result = runner.invoke(
+            cli, ["logs", "-q", query, "--json"], catch_exceptions=False
+        )
+        assert result.exit_code == 0
+        assert [row["id"] for row in json.loads(result.output)] == (
+            [response.id] if matches else []
+        ), query
