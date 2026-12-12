@@ -3222,9 +3222,13 @@ def fragments_set(alias, fragment):
     db = _cli_database(logs_db_path())
     migrate(db)
     try:
-        resolved = resolve_fragments(db, [fragment])[0]
+        resolved = resolve_fragments(db, [fragment])
     except FragmentNotFound as ex:
         raise click.ClickException(str(ex))
+    if len(resolved) != 1:
+        raise click.ClickException(
+            f"A fragment alias requires one fragment, but the input produced {len(resolved)}."
+        )
     migrate(db)
     alias_sql = """
     insert into fragment_aliases (alias, fragment_id)
@@ -3233,7 +3237,7 @@ def fragments_set(alias, fragment):
         fragment_id = excluded.fragment_id;
     """
     with db.atomic():
-        fragment_id = ensure_fragment(db, resolved)
+        fragment_id = ensure_fragment(db, resolved[0])
         db.execute(alias_sql, {"alias": alias, "fragment_id": fragment_id})
 
 
