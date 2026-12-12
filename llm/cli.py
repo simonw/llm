@@ -404,6 +404,9 @@ def resolve_attachment(value):
 class AttachmentType(click.ParamType):
     name = "attachment"
 
+    def shell_complete(self, ctx, param, incomplete):
+        return click.Path(dir_okay=False).shell_complete(ctx, param, incomplete)
+
     def convert(self, value, param, ctx):
         try:
             return resolve_attachment(value)
