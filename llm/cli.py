@@ -2025,6 +2025,11 @@ def logs_list(
                     new_items = [decoded]
                 if data_ids:
                     for item in new_items:
+                        # A response that is valid JSON but not an object -
+                        # an array, a string, a number - has no key to hang
+                        # the ids on, so it is output exactly as logged.
+                        if not isinstance(item, dict):
+                            continue
                         item[find_unused_key(item, "response_id")] = row["id"]
                         item[find_unused_key(item, "conversation_id")] = row[
                             "conversation_id"
