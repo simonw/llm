@@ -1328,7 +1328,7 @@ def chat(
         conversation.model = model
 
     # Validate options
-    validated_options = get_model_options(model.model_id)
+    validated_options = {}
     if options:
         try:
             validated_options = {
@@ -1338,6 +1338,10 @@ def chat(
             }
         except pydantic.ValidationError as ex:
             raise click.ClickException(render_errors(ex.errors()))
+    # Stored default options fill in the keys not given with -o, as in prompt
+    for key_, value in get_model_options(model.model_id).items():
+        if key_ not in validated_options:
+            validated_options[key_] = value
 
     kwargs = {}
     if validated_options:
