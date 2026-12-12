@@ -55,6 +55,7 @@ OpenAI Responses: gpt-6.1-sol
 OpenAI Responses: gpt-6.1-terra
 OpenAI Responses: gpt-6.2-astra
 OpenAI Responses: gpt-6.2-sol
+OpenAI Responses: gpt-6.3-astra
 OpenAI Responses: chat-latest
 OpenAI Responses: q4
 ```
