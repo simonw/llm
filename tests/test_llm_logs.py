@@ -90,6 +90,20 @@ datetime_re = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 id_re = re.compile(r"id: \w+")
 
 
+def test_logs_null_response_text(schema_log_path, db_factory):
+    db = db_factory(schema_log_path)
+    with db.conn:
+        db.execute(
+            "update responses set response = null where schema_id = ?", [SINGLE_ID]
+        )
+    result = CliRunner().invoke(
+        cli, ["logs", "-n", "0", "-p", schema_log_path], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    assert "abc123" in result.output
+    assert "abc456" in result.output
+
+
 @pytest.mark.parametrize("usage", (False, True))
 def test_logs_text(log_path, usage):
     runner = CliRunner()
