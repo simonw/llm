@@ -1,4 +1,5 @@
 import os
+from unittest.mock import ANY
 
 import pytest
 
@@ -80,6 +81,30 @@ def test_tools_streaming_variant_d():
                 ("call_split", "lookup", {"value": 1}),
             ],
         ),
+        # A name with no id starts a new call.
+        (
+            [
+                ("call_first", "first", '{"value": 1}'),
+                (None, "second", '{"value": 2}'),
+            ],
+            [
+                ("call_first", "first", {"value": 1}),
+                (ANY, "second", {"value": 2}),
+            ],
+        ),
+        # OpenAI sends an index: fragments of parallel calls can interleave.
+        (
+            [
+                ("call_a", "first", '{"value":', 0),
+                ("call_b", "second", '{"value":', 1),
+                (None, None, "1}", 0),
+                (None, None, "2}", 1),
+            ],
+            [
+                ("call_a", "first", {"value": 1}),
+                ("call_b", "second", {"value": 2}),
+            ],
+        ),
     ],
 )
 async def test_streaming_tool_calls_without_index(
@@ -91,13 +116,15 @@ async def test_streaming_tool_calls_without_index(
     from pytest_httpx2 import IteratorStream
 
     chunks = []
-    for call_id, name, arguments in fragments:
+    for call_id, name, arguments, *index in fragments:
         tool_call = {
             "type": "function",
             "function": {"name": name, "arguments": arguments},
         }
         if call_id:
             tool_call["id"] = call_id
+        if index:
+            tool_call["index"] = index[0]
         chunk = {
             "id": "chat_test",
             "object": "chat.completion.chunk",
