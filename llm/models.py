@@ -1582,13 +1582,17 @@ class _BaseResponse:
         self.resolved_model = model_id
 
     @classmethod
-    def from_row(cls, db, row, _async=False):
-        from llm import get_async_model, get_model
+    def from_row(cls, db, row, _async=False, *, allow_unavailable_model=False):
+        from llm import UnknownModelError, get_async_model, get_model
 
-        if _async:
-            model = get_async_model(row["model"])
-        else:
-            model = get_model(row["model"])
+        getter = get_async_model if _async else get_model
+        model: _BaseModel
+        try:
+            model = getter(row["model"])
+        except UnknownModelError:
+            if not allow_unavailable_model:
+                raise
+            model = _UnavailableModel(row["model"])
 
         # Schema
         schema = None
@@ -2297,8 +2301,10 @@ class AsyncResponse(_BaseResponse):
         )
 
     @classmethod
-    def from_row(cls, db, row, _async=False):
-        return super().from_row(db, row, _async=True)
+    def from_row(cls, db, row, _async=False, *, allow_unavailable_model=False):
+        return super().from_row(
+            db, row, _async=True, allow_unavailable_model=allow_unavailable_model
+        )
 
     async def on_done(self, callback):
         "Register a callback to be called when the response is complete."
@@ -3368,6 +3374,19 @@ class _BaseModel(ABC, _get_key_mixin):
 
     def __repr__(self) -> str:
         return f"<{self!s}>"
+
+
+class _UnavailableModel(_BaseModel):
+    """Describe a completed legacy response whose model is no longer installed."""
+
+    supports_schema = True
+    supports_tools = True
+
+    def __init__(self, model_id: str):
+        self.model_id = model_id
+
+    class Options(_Options):
+        model_config = ConfigDict(extra="allow")
 
 
 class _Model(_BaseModel):
