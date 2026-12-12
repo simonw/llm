@@ -96,11 +96,14 @@ DEFAULT_MODEL = "gpt-6-luna"
 def get_plugins(all=False):
     plugins = []
     plugin_to_distinfo = dict(pm.list_plugin_distinfo())
-    for plugin in pm.get_plugins():
-        if not all and plugin.__name__.startswith("llm.default_plugins."):
+    for registered_name, plugin in pm.list_name_plugin():
+        if plugin is None:
+            continue
+        name = getattr(plugin, "__name__", registered_name)
+        if not all and name.startswith("llm.default_plugins."):
             continue
         plugin_info = {
-            "name": plugin.__name__,
+            "name": name,
             "hooks": [h.name for h in pm.get_hookcallers(plugin)],
         }
         distinfo = plugin_to_distinfo.get(plugin)
