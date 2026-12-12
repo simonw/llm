@@ -398,8 +398,8 @@ def test_code_interpreter_cli_tool_is_reused_on_continue(
     assert request_bodies[1]["tools"] == [expected_tool]
     assert request_bodies[1]["input"] == [
         {"role": "user", "content": "Run this calculation"},
-        {"role": "assistant", "content": "Running Python"},
-        {"role": "assistant", "content": "Calculated"},
+        {"type": "message", "role": "assistant", "content": "Running Python"},
+        {"type": "message", "role": "assistant", "content": "Calculated"},
         {"role": "user", "content": "Continue"},
     ]
 
