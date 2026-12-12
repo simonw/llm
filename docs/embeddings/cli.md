@@ -182,7 +182,7 @@ The `--prepend` option is useful for embedding models that require you to prepen
 
 You can embed data from a CSV, TSV or JSON file by passing that file to the command as the second option, after the collection name.
 
-Your file must contain at least two columns. The first one is expected to contain the ID of the item, and any subsequent columns will be treated as containing content to be embedded.
+Your file must contain an ID and at least one content field. For CSV and TSV, the first column contains the ID. For JSON and newline-delimited JSON objects, the `id` field is used regardless of its position, and the first field is used if there is no `id` field. The remaining fields supply the content to be embedded.
 
 An example CSV file might look like this:
 
