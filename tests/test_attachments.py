@@ -23,6 +23,28 @@ TINY_WAV = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00D\xac\x00\
 
 
 @pytest.mark.parametrize(
+    "shell,words,cword,expected",
+    [
+        ("zsh", "llm -a images/inv", "2", "file\nimages/inv\n_"),
+        ("fish", "llm prompt --attachment images/inv", "images/inv", "file,images/inv"),
+    ],
+)
+def test_attachment_file_completion(shell, words, cword, expected):
+    result = CliRunner().invoke(
+        cli.cli,
+        [],
+        prog_name="llm",
+        env={
+            "_LLM_COMPLETE": f"{shell}_complete",
+            "COMP_WORDS": words,
+            "COMP_CWORD": cword,
+        },
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == expected
+
+
+@pytest.mark.parametrize(
     "attachment_type,attachment_content",
     [
         ("image/png", TINY_PNG),
