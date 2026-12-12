@@ -181,13 +181,6 @@ def _run_chat(
         prompt = click.prompt("", prompt_suffix="> " if not in_multi else "")
         fragments = []
         attachments = []
-        if argument_fragments:
-            fragments += argument_fragments
-            # Fragments from command options are added to the first message only.
-            argument_fragments = []
-        if argument_attachments:
-            attachments = argument_attachments
-            argument_attachments = []
         if prompt.strip().startswith("!multi"):
             in_multi = True
             bits = prompt.strip().split()
@@ -223,6 +216,13 @@ def _run_chat(
             break
         if transform_prompt is not None:
             prompt = transform_prompt(prompt)
+
+        # Fragments and attachments from command options go with the first
+        # message actually sent, not with a !multi or !fragment command line.
+        fragments = argument_fragments + fragments
+        attachments = argument_attachments + attachments
+        argument_fragments = []
+        argument_attachments = []
 
         response = prompt_callback(prompt, fragments, attachments)
         display_stream_events(

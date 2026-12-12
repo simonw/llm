@@ -461,6 +461,39 @@ def test_chat_tools(logs_db):
     )
 
 
+def test_chat_command_line_fragment_goes_with_the_first_message_sent(tmpdir):
+    # -f used to be consumed by the "!multi" line and never reached the model
+    path = str(tmpdir / "frag.txt")
+    with open(path, "w") as fp:
+        fp.write("SECRET-FRAGMENT-BODY")
+    runner = CliRunner()
+    output = runner.invoke(
+        llm.cli.cli,
+        ["chat", "-m", "echo", "-f", path],
+        input="!multi\nhello\nworld\n!end\nquit\n",
+    ).output
+    assert output.count("SECRET-FRAGMENT-BODY") == 1
+    # The echo model prints its prompt as JSON, so the newlines are escaped
+    assert "SECRET-FRAGMENT-BODY\\nhello\\nworld" in output
+
+
+def test_chat_command_line_fragment_is_kept_with_an_inline_fragment(tmpdir):
+    path1 = str(tmpdir / "frag1.txt")
+    path2 = str(tmpdir / "frag2.txt")
+    with open(path1, "w") as fp:
+        fp.write("AAA-INITIAL")
+    with open(path2, "w") as fp:
+        fp.write("BBB-INLINE")
+    runner = CliRunner()
+    output = runner.invoke(
+        llm.cli.cli,
+        ["chat", "-m", "echo", "-f", path1],
+        input=f"!fragment {path2}\nquit\n",
+    ).output
+    assert "AAA-INITIAL" in output
+    assert "BBB-INLINE" in output
+
+
 @pytest.mark.xfail(sys.platform == "win32", reason="Expected to fail on Windows")
 def test_chat_fragments(tmpdir):
     path1 = str(tmpdir / "frag1.txt")
