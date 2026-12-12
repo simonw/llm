@@ -3857,7 +3857,11 @@ def embed_multi(
     help="\b\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg",
 )
 @click.option(
-    "-n", "--number", type=int, default=10, help="Number of results to return"
+    "-n",
+    "--number",
+    type=click.IntRange(min=0),
+    default=10,
+    help="Number of results to return",
 )
 @click.option("-p", "--plain", is_flag=True, help="Output in plain text format")
 @click.option(
