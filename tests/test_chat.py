@@ -349,6 +349,15 @@ def test_chat_options(mock_model, logs_db, user_path):
             "!multi abc\nCustom delimiter\n!end\n!end 123\n!end abc\nquit\n",
             [{"prompt": "Custom delimiter\n!end\n!end 123", "response": "One\n"}],
         ),
+        (
+            "!multi\n\nFirst paragraph.\n\n\nSecond paragraph.\n\n!end\nquit\n",
+            [
+                {
+                    "prompt": "\nFirst paragraph.\n\n\nSecond paragraph.\n",
+                    "response": "One\n",
+                }
+            ],
+        ),
     ),
 )
 def test_chat_multi(mock_model, logs_db, input, expected):
