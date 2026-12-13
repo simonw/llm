@@ -3295,6 +3295,7 @@ class Completion(Chat):
                 messages.append(text)
         kwargs = self.build_kwargs(prompt, stream)
         client = self.get_client(key)
+        usage = None
         if stream:
             completion = client.completions.create(
                 model=self.model_name or self.model_id,
@@ -3305,6 +3306,8 @@ class Completion(Chat):
             chunks = []
             for chunk in completion:
                 chunks.append(chunk)
+                if chunk.usage:
+                    usage = chunk.usage.model_dump()
                 try:
                     content = chunk.choices[0].text
                 except IndexError:
@@ -3321,8 +3324,11 @@ class Completion(Chat):
                 stream=False,
                 **kwargs,
             )
+            if completion.usage:
+                usage = completion.usage.model_dump()
             response.response_json = remove_dict_none_values(completion.model_dump())
             yield completion.choices[0].text
+        self.set_usage(response, usage)
         response._prompt_json = redact_data({"messages": messages})
 
 

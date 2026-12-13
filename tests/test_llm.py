@@ -325,6 +325,40 @@ def test_openai_completion_continue_includes_history(
     )
 
 
+@pytest.mark.parametrize("stream", (False, True))
+@pytest.mark.usefixtures("completion_model")
+def test_openai_completion_records_token_usage(httpx2_mock, stream):
+    body = {
+        "id": "cmpl-usage",
+        "object": "text_completion",
+        "created": 1589478378,
+        "model": "completion-demo",
+        "choices": [{"text": "Hi", "index": 0, "finish_reason": "stop"}],
+    }
+    usage = {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
+    if stream:
+        # With include_usage the usage arrives in a final chunk with no choices
+        chunks = [{**body, "usage": None}, {**body, "choices": [], "usage": usage}]
+        httpx2_mock.add_response(
+            method="POST",
+            url="https://api.openai.com/v1/completions",
+            content="".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+            + "data: [DONE]\n\n",
+            headers={"Content-Type": "text/event-stream"},
+        )
+    else:
+        httpx2_mock.add_response(
+            method="POST",
+            url="https://api.openai.com/v1/completions",
+            json={**body, "usage": usage},
+        )
+    response = llm.get_model("completion-demo").prompt("Say hi", key="x", stream=stream)
+    assert response.text() == "Hi"
+    assert response.input_tokens == 5
+    assert response.output_tokens == 7
+    assert response.response_json["usage"] == usage
+
+
 @pytest.mark.usefixtures("completion_model")
 def test_openai_completion_system_prompt_error():
     runner = CliRunner()
