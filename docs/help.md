@@ -875,6 +875,7 @@ Options:
                        date
   --no-cache-dir       Disable the cache
   --pre                Include pre-release and development versions
+  --dry-run            Don't actually install anything, just print what would be
   -h, --help           Show this message and exit.
 ```
 
