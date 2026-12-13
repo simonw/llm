@@ -2,6 +2,7 @@ import datetime
 import json
 import os
 import sys
+import textwrap
 from collections.abc import AsyncGenerator, Iterable, Iterator
 from enum import Enum
 from functools import cache
@@ -9,7 +10,6 @@ from typing import Any, ClassVar, Literal, cast
 
 import click
 import httpx2
-import openai
 import sqlite_utils
 import yaml
 from click_default_group import DefaultGroup
@@ -38,6 +38,64 @@ from llm.utils import (
 )
 
 EXTRA_MODELS_FILENAME = "extra-openai-models.yaml"
+
+# Models that LLM used to register and that OpenAI has since shut down,
+# mapped to their shutdown date. These are no longer registered - this
+# table is only used to explain why, when someone asks for one of them.
+# Dates are from https://developers.openai.com/api/docs/deprecations
+RETIRED_MODELS = {
+    "gpt-3.5-turbo": "2026-10-23",
+    "gpt-3.5-turbo-16k": "2026-10-23",
+    "gpt-3.5-turbo-instruct": "2026-09-28",
+    "gpt-4": "2026-10-23",
+    "gpt-4-32k": "2025-06-06",
+    "gpt-4-1106-preview": "2026-10-23",
+    "gpt-4-0125-preview": "2026-03-26",
+    "gpt-4-turbo-preview": "2026-03-26",
+    "gpt-4-turbo": "2026-10-23",
+    "gpt-4-turbo-2024-04-09": "2026-10-23",
+    "gpt-4.1-nano": "2026-10-23",
+    "gpt-4.5-preview": "2025-07-14",
+    "gpt-4.5-preview-2025-02-27": "2025-07-14",
+    "chatgpt-4o-latest": "2026-02-17",
+    "gpt-4o-audio-preview": "2026-05-07",
+    "gpt-4o-audio-preview-2024-10-01": "2025-10-10",
+    "gpt-4o-audio-preview-2024-12-17": "2026-05-07",
+    "gpt-4o-mini-audio-preview": "2026-05-07",
+    "gpt-4o-mini-audio-preview-2024-12-17": "2026-05-07",
+    "o1": "2026-10-23",
+    "o1-2024-12-17": "2026-10-23",
+    "o1-preview": "2025-07-28",
+    "o1-mini": "2025-10-27",
+    "o3-mini": "2026-10-23",
+    "o4-mini": "2026-10-23",
+    "o3": "2026-12-11",
+    "gpt-5": "2026-12-11",
+    "gpt-5-mini": "2026-12-11",
+    "gpt-5-nano": "2026-12-11",
+    "gpt-5-2025-08-07": "2026-12-11",
+    "gpt-5-mini-2025-08-07": "2026-12-11",
+    "gpt-5-nano-2025-08-07": "2026-12-11",
+    "gpt-5.1-chat-latest": "2026-07-23",
+    "gpt-5.2-chat-latest": "2026-08-10",
+}
+
+# Aliases that LLM used to provide for those models
+RETIRED_ALIASES = {
+    "3.5": "gpt-3.5-turbo",
+    "chatgpt": "gpt-3.5-turbo",
+    "3.5-16k": "gpt-3.5-turbo-16k",
+    "chatgpt-16k": "gpt-3.5-turbo-16k",
+    "3.5-instruct": "gpt-3.5-turbo-instruct",
+    "chatgpt-instruct": "gpt-3.5-turbo-instruct",
+    "4": "gpt-4",
+    "gpt4": "gpt-4",
+    "4-32k": "gpt-4-32k",
+    "4-turbo": "gpt-4-turbo",
+    "4t": "gpt-4-turbo",
+    "gpt-4.5": "gpt-4.5-preview",
+    "chatgpt-4o": "chatgpt-4o-latest",
+}
 OPENAI_DEFAULT_API_BASE = "https://api.openai.com/v1"
 
 
@@ -57,13 +115,19 @@ def load_extra_models(path=None):
         path = extra_models_path()
     if not path.exists():
         return []
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         records = yaml.safe_load(f)
     if records is None:
         return []
     if not isinstance(records, list):
         raise TypeError(f"{path} should contain a YAML list of models")
     return records
+
+
+def _encode_endpoint_json_value(value):
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def _dump_extra_models(records):
@@ -84,12 +148,47 @@ def _append_extra_model(path, record):
     """
     text = _dump_extra_models([record])
     existing = path.read_text("utf-8") if path.exists() else ""
-    if not existing.strip():
+    # Removing the last model leaves "[]", which is replaced rather than
+    # extended so the file stays in block style
+    if existing.strip() in ("", "[]"):
         _write_extra_models(path, [record])
         return
-    if not existing.endswith("\n"):
-        existing += "\n"
-    path.write_text(existing + text, "utf-8")
+    events = list(yaml.parse(existing, Loader=yaml.SafeLoader))
+    # Comment-only files have no document/root events.
+    sequence = events[2] if len(events) > 2 else None
+    if isinstance(sequence, yaml.SequenceStartEvent) and sequence.flow_style:
+        # Insert after the last item (or opening bracket), before any trailing comma.
+        last_item = events[-4]  # Before sequence, document and stream end events
+        position = last_item.end_mark.index
+        text = yaml.safe_dump(
+            record, sort_keys=False, allow_unicode=True, default_flow_style=True
+        ).rstrip()
+        if last_item is not sequence:
+            text = ", " + text
+        path.write_text(existing[:position] + text + existing[position:], "utf-8")
+        return
+    if isinstance(sequence, yaml.SequenceStartEvent):
+        # A tag or anchor can precede the list, so use the block's token
+        # rather than the sequence event to find the indentation.
+        block = next(
+            token
+            for token in yaml.scan(existing, Loader=yaml.SafeLoader)
+            if isinstance(token, yaml.BlockSequenceStartToken)
+        )
+        text = textwrap.indent(text, " " * block.start_mark.column)
+    # Keep an explicit document end marker (and its comments) after the list.
+    position = next(
+        (
+            event.start_mark.index
+            for event in events
+            if isinstance(event, yaml.DocumentEndEvent) and event.explicit
+        ),
+        len(existing),
+    )
+    before, after = existing[:position], existing[position:]
+    if not before.endswith("\n"):
+        before += "\n"
+    path.write_text(before + text + after, "utf-8")
 
 
 def _load_extra_models_for_cli(path):
@@ -154,53 +253,6 @@ def register_models(register):
                 supports_tools=True,
             ),
             aliases=(model_id.replace("gpt-", ""),),
-        )
-    register(
-        Responses(
-            "o3",
-            vision=True,
-            reasoning=True,
-            service_tier=True,
-            supports_schema=True,
-            supports_tools=True,
-        ),
-        AsyncResponses(
-            "o3",
-            vision=True,
-            reasoning=True,
-            service_tier=True,
-            supports_schema=True,
-            supports_tools=True,
-        ),
-    )
-    # GPT-5
-    for model_id in (
-        "gpt-5",
-        "gpt-5-mini",
-        "gpt-5-nano",
-        "gpt-5-2025-08-07",
-        "gpt-5-mini-2025-08-07",
-        "gpt-5-nano-2025-08-07",
-    ):
-        register(
-            Responses(
-                model_id,
-                vision=True,
-                reasoning=True,
-                verbosity=True,
-                service_tier=True,
-                supports_schema=True,
-                supports_tools=True,
-            ),
-            AsyncResponses(
-                model_id,
-                vision=True,
-                reasoning=True,
-                verbosity=True,
-                service_tier=True,
-                supports_schema=True,
-                supports_tools=True,
-            ),
         )
     # GPT-5.1
     register(
@@ -338,6 +390,9 @@ def register_models(register):
         "gpt-6-luna",
         "gpt-6.1-sol",
         "gpt-6.1-terra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
         "chat-latest",
     ):
         register(
@@ -410,9 +465,14 @@ def register_models(register):
         chat_model = klass(**model_kwargs)
         async_model = async_klass(**model_kwargs) if async_klass else None
         if api_base:
+            # Never fall back to the user's OpenAI key for a custom endpoint:
+            # clearing key_env_var stops OPENAI_API_KEY from being used even
+            # when api_key_name names a key that has not been stored.
             chat_model.needs_key = None
+            chat_model.key_env_var = None
             if async_model:
                 async_model.needs_key = None
+                async_model.key_env_var = None
         if extra_model.get("api_key_name"):
             chat_model.needs_key = extra_model["api_key_name"]
             if async_model:
@@ -484,6 +544,8 @@ class OpenAIEmbeddingModel(EmbeddingModel):
         }
         if self.dimensions:
             kwargs["dimensions"] = self.dimensions
+        import openai  # deferred: importing openai adds ~100ms to CLI startup
+
         client = openai.OpenAI(api_key=key)
         results = client.embeddings.create(**kwargs).data
         return ([float(r) for r in result.embedding] for result in results)
@@ -1022,7 +1084,9 @@ def register_commands(cli):
         "List endpoints saved in extra-openai-models.yaml"
         records = _load_extra_models_for_cli(extra_models_path())
         if json_:
-            click.echo(json.dumps(records, indent=2))
+            click.echo(
+                json.dumps(records, indent=2, default=_encode_endpoint_json_value)
+            )
             return
         for record in records:
             if not isinstance(record, dict):
@@ -1585,7 +1649,9 @@ class _Shared:
         if self.headers:
             kwargs["default_headers"] = self.headers
         if os.environ.get("LLM_OPENAI_SHOW_RESPONSES"):
-            kwargs["http_client"] = logging_client()
+            kwargs["http_client"] = logging_client(async_=async_)
+        import openai  # deferred: importing openai adds ~100ms to CLI startup
+
         if async_:
             return openai.AsyncOpenAI(**kwargs)
         else:
@@ -1630,6 +1696,43 @@ class _Shared:
         return kwargs
 
 
+def _streamed_tool_call_index(tool_calls, tool_call):
+    """Key for one streamed tool-call delta.
+
+    OpenAI sends an integer index. Some compatible endpoints omit it and
+    repeat id and name on every argument fragment. An id already seen
+    continues that call; a new id, or a name with no id, starts one;
+    anything else continues the most recent call.
+    """
+    idx = tool_call.index
+    if idx is not None:
+        return idx
+    if tool_call.id:
+        for existing_idx, existing in tool_calls.items():
+            if existing.id == tool_call.id:
+                return existing_idx
+    if not tool_calls:
+        return 0
+    if tool_call.id or tool_call.function.name:
+        return max(tool_calls) + 1
+    return max(tool_calls)
+
+
+def _tool_call_arguments(arguments):
+    """Parse the JSON arguments of a Chat Completions tool call.
+
+    Models sometimes return arguments that are not valid JSON. Keep them
+    as {"_raw": ...}, as the Responses API path does, instead of
+    crashing the whole response.
+    """
+    if not arguments:
+        return {}
+    try:
+        return json.loads(arguments)
+    except json.JSONDecodeError:
+        return {"_raw": arguments}
+
+
 class Chat(_Shared, KeyModel):
     needs_key = "openai"
     key_env_var = "OPENAI_API_KEY"
@@ -1663,7 +1766,7 @@ class Chat(_Shared, KeyModel):
                 **kwargs,
             )
             chunks = []
-            tool_calls = {}
+            tool_calls: dict[int, Any] = {}
             for chunk in completion:
                 chunks.append(chunk)
                 if chunk.usage:
@@ -1672,7 +1775,7 @@ class Chat(_Shared, KeyModel):
                     for tool_call in chunk.choices[0].delta.tool_calls or []:
                         if tool_call.function.arguments is None:
                             tool_call.function.arguments = ""
-                        idx = tool_call.index
+                        idx = _streamed_tool_call_index(tool_calls, tool_call)
                         if idx not in tool_calls:
                             tool_calls[idx] = tool_call
                             yield StreamEvent(
@@ -1705,7 +1808,7 @@ class Chat(_Shared, KeyModel):
                         llm.ToolCall(
                             tool_call_id=value.id,
                             name=value.function.name,
-                            arguments=json.loads(value.function.arguments or "{}"),
+                            arguments=_tool_call_arguments(value.function.arguments),
                         )
                     )
         else:
@@ -1715,14 +1818,15 @@ class Chat(_Shared, KeyModel):
                 stream=False,
                 **kwargs,
             )
-            usage = completion.usage.model_dump()
+            if completion.usage:
+                usage = completion.usage.model_dump()
             response.response_json = remove_dict_none_values(completion.model_dump())
             for tool_call in completion.choices[0].message.tool_calls or []:
                 response.add_tool_call(
                     llm.ToolCall(
                         tool_call_id=tool_call.id,
                         name=tool_call.function.name,
-                        arguments=json.loads(tool_call.function.arguments or "{}"),
+                        arguments=_tool_call_arguments(tool_call.function.arguments),
                     )
                 )
                 yield StreamEvent(
@@ -1781,7 +1885,7 @@ class AsyncChat(_Shared, AsyncKeyModel):
                 **kwargs,
             )
             chunks = []
-            tool_calls = {}
+            tool_calls: dict[int, Any] = {}
             async for chunk in completion:
                 if chunk.usage:
                     usage = chunk.usage.model_dump()
@@ -1790,7 +1894,7 @@ class AsyncChat(_Shared, AsyncKeyModel):
                     for tool_call in chunk.choices[0].delta.tool_calls or []:
                         if tool_call.function.arguments is None:
                             tool_call.function.arguments = ""
-                        idx = tool_call.index
+                        idx = _streamed_tool_call_index(tool_calls, tool_call)
                         if idx not in tool_calls:
                             tool_calls[idx] = tool_call
                             yield StreamEvent(
@@ -1820,7 +1924,7 @@ class AsyncChat(_Shared, AsyncKeyModel):
                         llm.ToolCall(
                             tool_call_id=value.id,
                             name=value.function.name,
-                            arguments=json.loads(value.function.arguments or "{}"),
+                            arguments=_tool_call_arguments(value.function.arguments),
                         )
                     )
             response.response_json = remove_dict_none_values(combine_chunks(chunks))
@@ -1832,13 +1936,14 @@ class AsyncChat(_Shared, AsyncKeyModel):
                 **kwargs,
             )
             response.response_json = remove_dict_none_values(completion.model_dump())
-            usage = completion.usage.model_dump()
+            if completion.usage:
+                usage = completion.usage.model_dump()
             for tool_call in completion.choices[0].message.tool_calls or []:
                 response.add_tool_call(
                     llm.ToolCall(
                         tool_call_id=tool_call.id,
                         name=tool_call.function.name,
-                        arguments=json.loads(tool_call.function.arguments or "{}"),
+                        arguments=_tool_call_arguments(tool_call.function.arguments),
                     )
                 )
                 yield StreamEvent(
@@ -2754,6 +2859,10 @@ class Responses(_SharedResponses, KeyModel):
     ) -> Iterator[str | StreamEvent]:
         if getattr(prompt.options, "chat_completions", None):
             chat = Chat(**self._delegate_chat_kwargs())
+            # Without this the delegate keeps the class default needs_key of
+            # "openai" and sends the user's OpenAI key to a custom api_base.
+            chat.needs_key = self.needs_key
+            chat.key_env_var = self.key_env_var
             _partition_tools(chat, prompt.tools)
             yield from chat.execute(prompt, stream, response, conversation, key)
             return
@@ -2998,6 +3107,10 @@ class AsyncResponses(_SharedResponses, AsyncKeyModel):
     ) -> AsyncGenerator[str | StreamEvent, None]:
         if getattr(prompt.options, "chat_completions", None):
             chat = AsyncChat(**self._delegate_chat_kwargs())
+            # Without this the delegate keeps the class default needs_key of
+            # "openai" and sends the user's OpenAI key to a custom api_base.
+            chat.needs_key = self.needs_key
+            chat.key_env_var = self.key_env_var
             _partition_tools(chat, prompt.tools)
             async for event in chat.execute(
                 prompt, stream, response, conversation, key

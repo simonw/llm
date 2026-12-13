@@ -35,13 +35,6 @@ OpenAI Chat: gpt-4o (aliases: 4o)
 OpenAI Chat: gpt-4o-mini (aliases: 4o-mini)
 OpenAI Chat: gpt-4.1 (aliases: 4.1)
 OpenAI Chat: gpt-4.1-mini (aliases: 4.1-mini)
-OpenAI Responses: o3
-OpenAI Responses: gpt-5
-OpenAI Responses: gpt-5-mini
-OpenAI Responses: gpt-5-nano
-OpenAI Responses: gpt-5-2025-08-07
-OpenAI Responses: gpt-5-mini-2025-08-07
-OpenAI Responses: gpt-5-nano-2025-08-07
 OpenAI Responses: gpt-5.1
 OpenAI Responses: gpt-5.2
 OpenAI Responses: gpt-5.4
@@ -60,6 +53,9 @@ OpenAI Responses: gpt-6-sol
 OpenAI Responses: gpt-6-luna
 OpenAI Responses: gpt-6.1-sol
 OpenAI Responses: gpt-6.1-terra
+OpenAI Responses: gpt-6.2-astra
+OpenAI Responses: gpt-6.2-sol
+OpenAI Responses: gpt-6.3-astra
 OpenAI Responses: chat-latest
 ```
 <!-- [[[end]]] -->
@@ -230,6 +226,20 @@ The vector size of the supported OpenAI embedding models are as follows:
 
 OpenAI has shut down the completion models that LLM used to include, such as `gpt-3.5-turbo-instruct`. Other servers may still offer [the completions API](https://platform.openai.com/docs/api-reference/completions/create): to use one, {ref}`configure the model <openai-extra-models>` with `completion: true`.
 
+(openai-retired-models)=
+
+## Retired OpenAI models
+
+OpenAI [shut down older models](https://developers.openai.com/api/docs/deprecations) from time to time. LLM removes these from its list of models once they have stopped working. If you try to use one that has been removed, the error message will tell you the date that OpenAI shut it down:
+
+```bash
+llm -m gpt-4 'hello'
+```
+```
+Error: 'Unknown model: gpt-4 (OpenAI shut this model down on 2026-10-23)'
+```
+If you have access to one of these models through another server you can {ref}`add it back yourself <openai-extra-models>`.
+
 (openai-extra-models)=
 
 ## Adding more OpenAI models
@@ -277,7 +287,7 @@ If the model should use the OpenAI Responses API rather than Chat Completions, a
 
 If the model supports structured extraction using json_schema, add `supports_schema: true` to the configuration.
 
-For reasoning models like `o3` add `reasoning: true`.
+For reasoning models like `gpt-5.5` add `reasoning: true`.
 
 If the model supports the `service_tier` parameter - see {ref}`openai-models-service-tier` - add `service_tier: true` to enable the corresponding option.
 

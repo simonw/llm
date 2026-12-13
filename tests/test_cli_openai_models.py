@@ -123,7 +123,7 @@ def test_responses_model_requires_chat_completions_for_chat_template_kwargs():
         cli,
         [
             "-m",
-            "gpt-5",
+            "gpt-5.4",
             "--key",
             "x",
             "-o",
@@ -147,7 +147,7 @@ def test_responses_model_delegates_chat_template_kwargs_to_chat_completions(
         method="POST",
         url="https://api.openai.com/v1/chat/completions",
         json={
-            "model": "gpt-5",
+            "model": "gpt-5.4",
             "usage": {},
             "choices": [{"message": {"content": "Thought briefly"}}],
         },
@@ -157,7 +157,7 @@ def test_responses_model_delegates_chat_template_kwargs_to_chat_completions(
         cli,
         [
             "-m",
-            "gpt-5",
+            "gpt-5.4",
             "-o",
             "chat_completions",
             "1",
@@ -180,8 +180,6 @@ def test_responses_model_delegates_chat_template_kwargs_to_chat_completions(
 @pytest.mark.parametrize(
     "model_id",
     (
-        "gpt-5",
-        "gpt-5-mini",
         "gpt-5.1",
         "gpt-5.2",
         "gpt-5.4",
@@ -193,7 +191,7 @@ def test_gpt5_models_support_verbosity_option(model_id):
     assert "verbosity" in llm.get_async_model(model_id).Options.model_fields
 
 
-@pytest.mark.parametrize("model_id", ("gpt-4o", "o3"))
+@pytest.mark.parametrize("model_id", ("gpt-4o", "gpt-4.1"))
 def test_non_gpt5_openai_chat_models_do_not_support_verbosity_option(model_id):
     assert "verbosity" not in llm.get_model(model_id).Options.model_fields
     assert "verbosity" not in llm.get_async_model(model_id).Options.model_fields
@@ -228,6 +226,13 @@ def test_non_gpt5_openai_chat_models_do_not_support_verbosity_option(model_id):
         "o1-2024-12-17",
         "o3-mini",
         "o4-mini",
+        "o3",
+        "gpt-5",
+        "gpt-5-mini",
+        "gpt-5-nano",
+        "gpt-5-2025-08-07",
+        "gpt-5-mini-2025-08-07",
+        "gpt-5-nano-2025-08-07",
     ),
 )
 def test_deprecated_models_are_not_registered(model_id):
@@ -242,7 +247,7 @@ def test_gpt5_verbosity_option_is_sent_to_openai_chat_completions(httpx2_mock):
         method="POST",
         url="https://api.openai.com/v1/chat/completions",
         json={
-            "model": "gpt-5",
+            "model": "gpt-5.1",
             "usage": {},
             "choices": [{"message": {"content": "Verbose enough"}}],
         },
@@ -253,7 +258,7 @@ def test_gpt5_verbosity_option_is_sent_to_openai_chat_completions(httpx2_mock):
         cli,
         [
             "-m",
-            "gpt-5",
+            "gpt-5.1",
             "-o",
             "chat_completions",
             "1",
@@ -281,7 +286,7 @@ def test_gpt5_verbosity_option_is_sent_to_openai_responses_by_default(httpx2_moc
             "id": "resp_test_1",
             "object": "response",
             "created_at": 1,
-            "model": "gpt-5",
+            "model": "gpt-5.1",
             "output": [
                 {
                     "type": "message",
@@ -311,7 +316,7 @@ def test_gpt5_verbosity_option_is_sent_to_openai_responses_by_default(httpx2_moc
         cli,
         [
             "-m",
-            "gpt-5",
+            "gpt-5.1",
             "-o",
             "verbosity",
             "high",
@@ -333,7 +338,7 @@ def test_gpt5_verbosity_option_validates_allowed_values():
     runner = CliRunner()
     result = runner.invoke(
         cli,
-        ["-m", "gpt-5", "-o", "verbosity", "extreme", "Say hi"],
+        ["-m", "gpt-5.1", "-o", "verbosity", "extreme", "Say hi"],
     )
     assert result.exit_code == 1
     assert "Input should be 'low', 'medium' or 'high'" in result.output
@@ -800,7 +805,7 @@ def test_openai_image_detail_original_is_rejected_for_other_models():
     runner = CliRunner()
     result = runner.invoke(
         cli,
-        ["-m", "gpt-5", "-o", "image_detail", "original", "Say hi"],
+        ["-m", "gpt-5.1", "-o", "image_detail", "original", "Say hi"],
     )
     assert result.exit_code == 1
     assert "Input should be 'low', 'high' or 'auto'" in result.output
@@ -863,3 +868,104 @@ def test_gpt4o_mini_sync_and_async(
     store = LogStore(db)
     chain = store.load_chain(turn["tip_message_hash"])
     assert chain[-1].parts[0].text == "Ho ho ho"
+
+
+@pytest.mark.parametrize("async_", (False, True))
+@pytest.mark.parametrize("usage_field", ("missing", "null"))
+def test_chat_completion_without_usage_sync_and_async(
+    db_factory, monkeypatch, tmpdir, httpx2_mock, async_, usage_field
+):
+    # OpenAI-compatible servers can omit "usage" from non-streaming responses
+    user_path = tmpdir / "user_dir"
+    log_db = user_path / "logs.db"
+    monkeypatch.setenv("LLM_USER_PATH", str(user_path))
+    body = {
+        "id": "chatcmpl-no-usage",
+        "object": "chat.completion",
+        "created": 1730871958,
+        "model": "gpt-4o-mini",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Ho ho ho"},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+    if usage_field == "null":
+        body["usage"] = None
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/chat/completions",
+        json=body,
+        headers={"Content-Type": "application/json"},
+    )
+    runner = CliRunner()
+    args = ["-m", "gpt-4o-mini", "--key", "x", "--no-stream"]
+    if async_:
+        args.append("--async")
+    result = runner.invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 0
+    assert result.stdout == "Ho ho ho\n"
+    db = db_factory(str(log_db))
+    assert db["turns"].count == 1
+    turn = next(db["turns"].rows)
+    assert turn["input_tokens"] is None
+    assert turn["output_tokens"] is None
+
+
+@pytest.mark.parametrize(
+    "model_id,expected",
+    (
+        (
+            "gpt-4",
+            "Unknown model: gpt-4 (OpenAI shut this model down on 2026-10-23)",
+        ),
+        (
+            "gpt-3.5-turbo-16k",
+            (
+                "Unknown model: gpt-3.5-turbo-16k "
+                "(OpenAI shut this model down on 2026-10-23)"
+            ),
+        ),
+        (
+            "4t",
+            (
+                "Unknown model: 4t (this was an alias for gpt-4-turbo, "
+                "which OpenAI shut down on 2026-10-23)"
+            ),
+        ),
+        ("not-a-model", "Unknown model: not-a-model"),
+    ),
+)
+@pytest.mark.parametrize("async_", (False, True))
+def test_retired_model_error(model_id, expected, async_):
+    get = llm.get_async_model if async_ else llm.get_model
+    with pytest.raises(llm.UnknownModelError) as ex:
+        get(model_id)
+    assert ex.value.args[0] == expected
+
+
+def test_retired_models_are_not_registered():
+    from llm.default_plugins.openai_models import RETIRED_ALIASES, RETIRED_MODELS
+
+    registered = set(llm.get_model_aliases()) | set(llm.get_async_model_aliases())
+    assert not registered & set(RETIRED_MODELS)
+    assert not registered & set(RETIRED_ALIASES)
+    assert set(RETIRED_ALIASES.values()) <= set(RETIRED_MODELS)
+
+
+def test_models_default_retired_model(user_path):
+    result = CliRunner().invoke(cli, ["models", "default", "chatgpt"])
+    assert result.exit_code == 1
+    assert (
+        "Unknown model: chatgpt (this was an alias for gpt-3.5-turbo, "
+        "which OpenAI shut down on 2026-10-23)"
+    ) in result.output
+
+
+def test_retired_model_can_be_configured_as_extra_model(user_path):
+    (user_path / "extra-openai-models.yaml").write_text(
+        "- model_id: gpt-4\n  model_name: gpt-4\n", "utf-8"
+    )
+    assert llm.get_model("gpt-4").model_id == "gpt-4"

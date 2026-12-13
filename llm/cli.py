@@ -305,7 +305,9 @@ def resolve_fragments(
                 # Now try path
                 path = pathlib.Path(fragment)
                 if path.exists():
-                    resolved.append(Fragment(path.read_text(), str(path.resolve())))
+                    resolved.append(
+                        Fragment(_read_text_file(path), str(path.resolve()))
+                    )
                 else:
                     raise FragmentNotFound(f"Fragment '{fragment}' not found")
     return resolved
@@ -380,14 +382,23 @@ def resolve_attachment(value):
     path = pathlib.Path(value)
     if not path.exists():
         raise AttachmentError(f"File {value} does not exist")
-    path = path.resolve()
-
     # Try to guess type
-    mimetype = mimetype_from_path(str(path))
+    content = None
+    if path.is_fifo():
+        content = path.read_bytes()
+        mimetype = mimetype_from_string(content)
+    else:
+        path = path.resolve()
+        mimetype = mimetype_from_path(str(path))
     if mimetype is None:
         raise AttachmentError(f"Could not determine mimetype of {value}")
 
-    return Attachment(type=mimetype, path=str(path), url=None, content=None)
+    return Attachment(
+        type=mimetype,
+        path=None if content is not None else str(path),
+        url=None,
+        content=content,
+    )
 
 
 class AttachmentType(click.ParamType):
@@ -411,8 +422,11 @@ def resolve_attachment_with_type(value: str, mimetype: str) -> Attachment:
         path = pathlib.Path(value)
         if not path.exists():
             raise click.BadParameter(f"File {value} does not exist")
-        path = path.resolve()
-        attachment = Attachment(mimetype, str(path), None, None)
+        if path.is_fifo():
+            attachment = Attachment(mimetype, None, None, path.read_bytes())
+        else:
+            path = path.resolve()
+            attachment = Attachment(mimetype, str(path), None, None)
     return attachment
 
 
@@ -1258,13 +1272,11 @@ def chat(
     """
     Hold an ongoing chat with a model.
     """
-    # Left and right arrow keys to move cursor:
+    # GNU readline bindings work on Unix; pyreadline3 handles Windows arrows
+    # itself and rejects these GNU bindings (see #585).
     if sys.platform != "win32":
         readline.parse_and_bind("\\e[D: backward-char")
         readline.parse_and_bind("\\e[C: forward-char")
-    else:
-        readline.parse_and_bind("bind -x '\\e[D: backward-char'")
-        readline.parse_and_bind("bind -x '\\e[C: forward-char'")
     log_path = pathlib.Path(database) if database else logs_db_path()
     (log_path.parent).mkdir(parents=True, exist_ok=True)
     db = _cli_database(log_path)
@@ -2112,7 +2124,7 @@ def logs_list(
                     "- **{}**: `{}`  \n{}{}{}".format(
                         tool_result["name"],
                         tool_result["tool_call_id"],
-                        _fenced_block(tool_result["output"]),
+                        _fenced_block(_format_tool_output(tool_result["output"])),
                         (
                             "  \n    **Error**: {}\n".format(tool_result["exception"])
                             if tool_result["exception"]
@@ -2145,6 +2157,10 @@ def logs_list(
         should_show_conversation = True
         seen_tool_hashes = set()
         for row in rows:
+            # annotate_log_rows removes the *_json keys under -t
+            options = row.get("options_json")
+            if options and isinstance(options, str):
+                options = json.loads(options)
             if short:
                 system = truncate_string(
                     row["system"] or "", 120, normalize_whitespace=True
@@ -2160,6 +2176,8 @@ def logs_list(
                     "duration_ms": row["duration_ms"],
                     "conversation": cid,
                 }
+                if options:
+                    obj["options"] = options
                 if row["tool_calls"]:
                     obj["tool_calls"] = [
                         "{}({})".format(
@@ -2233,16 +2251,11 @@ def logs_list(
                 should_show_conversation = False
             click.echo("## Prompt\n\n{}".format(row["prompt"] or "-- none --"))
             _display_fragments(row["prompt_fragments"], "Prompt fragments")
-            # .get(): annotate_log_rows removes the *_json keys under -t
-            if row.get("options_json"):
-                options = row["options_json"]
-                if isinstance(options, str):
-                    options = json.loads(options)
-                if options:
-                    options_text = "\n".join(
-                        f"- {key}: {value}" for key, value in options.items()
-                    )
-                    click.echo(f"\n## Options\n\n{options_text}")
+            if options:
+                options_text = "\n".join(
+                    f"- {key}: {value}" for key, value in options.items()
+                )
+                click.echo(f"\n## Options\n\n{options_text}")
             if row["system"] != current_system:
                 if row["system"] is not None:
                     click.echo("\n## System\n\n{}".format(row["system"]))
@@ -2569,8 +2582,8 @@ def models_default(model):
     try:
         model = get_model(model)
         set_default_model(model.model_id)
-    except KeyError:
-        raise click.ClickException(f"Unknown model: {model}")
+    except UnknownModelError as ex:
+        raise click.ClickException(ex.args[0])
 
 
 @cli.group(
@@ -2640,7 +2653,10 @@ def templates_edit(name):
         path.write_text(DEFAULT_TEMPLATE, "utf-8")
     click.edit(filename=str(path))
     # Validate that template
-    load_template(name)
+    try:
+        load_template(name)
+    except LoadTemplateError as ex:
+        raise click.ClickException(str(ex))
 
 
 @templates.command(name="path")
@@ -3142,7 +3158,11 @@ def fragments_list(queries, aliases, json_):
         p = f"p{param_count}"
         params[p] = q
         where_bits.append(f"""
-            (fragments.hash = :{p} or fragment_aliases.alias = :{p}
+            (fragments.hash = :{p} or exists (
+                select 1 from fragment_aliases as matching_aliases
+                where matching_aliases.fragment_id = fragments.id
+                and matching_aliases.alias = :{p}
+            )
             or fragments.source like '%' || :{p} || '%'
             or fragments.content like '%' || :{p} || '%')
         """)
@@ -3444,7 +3464,12 @@ def embed(
         if Collection.exists(db, collection):
             # Load existing collection and use its model
             collection_obj = Collection(collection, db)
-            model_obj = collection_obj.model()
+            try:
+                model_obj = collection_obj.model()
+            except UnknownModelError:
+                raise click.ClickException(
+                    f"Unknown embedding model: {collection_obj.model_id}"
+                )
         else:
             # We will create a new one, but that means model is required
             if not model:
@@ -3453,18 +3478,23 @@ def embed(
                     raise click.ClickException(
                         "You need to specify an embedding model (no default model is set)"
                     )
-            collection_obj = Collection(collection, db=db, model_id=model)
+            try:
+                collection_obj = Collection(collection, db=db, model_id=model)
+            except UnknownModelError:
+                raise click.ClickException(f"Unknown embedding model: {model}")
             model_obj = collection_obj.model()
 
     if model_obj is None:
         if model is None:
             model = get_default_embedding_model()
+            if model is None:
+                raise click.ClickException(
+                    "You need to specify an embedding model (no default model is set)"
+                )
         try:
             model_obj = get_embedding_model(model)
         except UnknownModelError:
-            raise click.ClickException(
-                "You need to specify an embedding model (no default model is set)"
-            )
+            raise click.ClickException(f"Unknown embedding model: {model}")
 
     show_output = True
     if collection and (format_ is None):
@@ -3497,7 +3527,8 @@ def embed(
         if format_ == "json" or format_ is None:
             click.echo(json.dumps(embedding))
         elif format_ == "blob":
-            click.echo(encode(embedding))
+            # Write blob as raw bytes, no trailing newline.
+            click.echo(encode(embedding), nl=False)
         elif format_ == "base64":
             click.echo(base64.b64encode(encode(embedding)).decode("ascii"))
         elif format_ == "hex":
@@ -3673,9 +3704,18 @@ def embed_multi(
         collection_obj = Collection(
             collection, db=db, model_id=model_id, create=model_id is not None
         )
-    except (Collection.DoesNotExist, UnknownModelError):
+    except Collection.DoesNotExist:
         raise click.ClickException(
             "You need to specify an embedding model (no default model is set)"
+        )
+    except UnknownModelError:
+        raise click.ClickException(f"Unknown embedding model: {model_id}")
+    try:
+        # An existing collection can use a model that is no longer installed
+        collection_obj.model()
+    except UnknownModelError:
+        raise click.ClickException(
+            f"Unknown embedding model: {collection_obj.model_id}"
         )
 
     expected_length = None
@@ -3899,7 +3939,12 @@ def similar(
                     content = f.read()
         if not content:
             raise click.ClickException("No content provided")
-        results = collection_obj.similar(content, number, prefix=prefix)
+        try:
+            results = collection_obj.similar(content, number, prefix=prefix)
+        except UnknownModelError:
+            raise click.ClickException(
+                f"Unknown embedding model: {collection_obj.model_id}"
+            )
 
     for result in results:
         if plain:
@@ -4227,7 +4272,7 @@ def get_history(chat_id):
 def render_errors(errors):
     output = []
     for error in errors:
-        output.append(", ".join(error["loc"]))
+        output.append(", ".join(str(part) for part in error["loc"]))
         output.append("  " + error["msg"])
     return "\n".join(output)
 
@@ -4370,6 +4415,15 @@ def _parse_yaml_template(name, content):
         raise LoadTemplateError(msg)
 
 
+def _read_text_file(path: pathlib.Path) -> str:
+    "Read a text file as UTF-8, falling back to the locale default encoding"
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        # Not UTF-8 - read it using the default encoding for this system
+        return path.read_text()
+
+
 def load_template(name: str) -> Template:
     "Load template, or raise LoadTemplateError(msg)"
     if name.startswith(("https://", "http://")):
@@ -4401,7 +4455,7 @@ def load_template(name: str) -> Template:
         path = template_dir() / f"{name}.yaml"
     if not path.exists():
         raise LoadTemplateError(f"Invalid template: {name}")
-    content = path.read_text()
+    content = _read_text_file(path)
     template_obj = _parse_yaml_template(name, content)
     # We trust functions here because they came from the filesystem
     template_obj._functions_is_trusted = True
@@ -4414,7 +4468,7 @@ def _tools_from_code(code_or_path: str) -> list[Tool]:
     """
     if "\n" not in code_or_path and code_or_path.endswith(".py"):
         try:
-            code_or_path = pathlib.Path(code_or_path).read_text()
+            code_or_path = _read_text_file(pathlib.Path(code_or_path))
         except FileNotFoundError:
             raise click.ClickException(f"File not found: {code_or_path}")
     namespace: dict[str, Any] = {}
@@ -4430,6 +4484,13 @@ def _tools_from_code(code_or_path: str) -> list[Tool]:
     return tools
 
 
+def _format_tool_output(output: str) -> str:
+    try:
+        return json.dumps(json.loads(output), indent=2)
+    except (ValueError, RecursionError):
+        return output
+
+
 def _debug_tool_call(_, tool_call, tool_result):
     click.echo(
         click.style(
@@ -4439,18 +4500,13 @@ def _debug_tool_call(_, tool_call, tool_result):
         ),
         err=True,
     )
-    output = ""
     attachments = ""
     if tool_result.attachments:
         attachments += "\nAttachments:\n"
         for attachment in tool_result.attachments:
             attachments += f"  {attachment!r}\n"
 
-    try:
-        output = json.dumps(json.loads(tool_result.output), indent=2)
-    except ValueError:
-        output = tool_result.output
-    output += attachments
+    output = _format_tool_output(tool_result.output) + attachments
     click.echo(
         click.style(
             textwrap.indent(output, "  ") + ("\n" if not tool_result.exception else ""),

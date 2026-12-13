@@ -11,9 +11,10 @@ import yaml
 from click.testing import CliRunner
 from ulid import ULID
 
-from llm import Fragment, ToolCall
+from llm import Fragment, ToolCall, ToolResult, user
 from llm.cli import cli
 from llm.migrations import migrate
+from llm.parts import StreamEvent
 from llm.utils import monotonic_ulid
 
 SINGLE_ID = "5843577700ba729bb14c327b30441885"
@@ -136,14 +137,13 @@ def test_logs_text(log_path, usage):
     assert output == expected
 
 
-def test_logs_text_with_options(db_factory, user_path):
-    """Test that ## Options section appears when options_json is set"""
+def test_logs_with_options(db_factory, user_path):
     log_path = str(user_path / "logs_with_options.db")
     db = db_factory(log_path)
     migrate(db)
     start = datetime.datetime.now(datetime.timezone.utc)
 
-    # Create response with options
+    options = {"thinking_level": "high", "media_resolution": "low", "temperature": 0}
     db["responses"].insert(
         {
             "id": str(monotonic_ulid()).lower(),
@@ -155,9 +155,7 @@ def test_logs_text_with_options(db_factory, user_path):
             "conversation_id": "abc123",
             "input_tokens": 2,
             "output_tokens": 5,
-            "options_json": json.dumps(
-                {"thinking_level": "high", "media_resolution": "low"}
-            ),
+            "options_json": json.dumps(options),
         }
     )
 
@@ -170,6 +168,10 @@ def test_logs_text_with_options(db_factory, user_path):
     assert "## Options\n\n" in output
     assert "- thinking_level: high" in output
     assert "- media_resolution: low" in output
+
+    result = runner.invoke(cli, ["logs", "-s", "-p", log_path], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert yaml.safe_load(result.output)[0]["options"] == options
 
 
 def test_logs_token_usage_details_are_markdown_code(db_factory, user_path):
@@ -492,6 +494,50 @@ def test_logs_search_excludes_fragment_content(mock_model, logs_db, tmpdir):
         cli, ["logs", "-q", "wombats", "--json"], catch_exceptions=False
     )
     assert json.loads(not_found.output) == []
+
+
+def test_logs_search_indexes_every_user_message(mock_model, logs_db):
+    # A turn's input can hold several user messages. All of them are
+    # shown as its prompt, so all of them are searchable, in order.
+    migrate(logs_db)
+    mock_model.enqueue(["Hello"])
+    response = mock_model.prompt("second narwhal", messages=[user("original walrus")])
+    response.text()
+    response.log_to_db(logs_db)
+    runner = CliRunner()
+    for query in ("walrus", "narwhal", '"walrus second"'):
+        result = runner.invoke(
+            cli, ["logs", "-q", query, "--json"], catch_exceptions=False
+        )
+        assert result.exit_code == 0
+        rows = json.loads(result.output)
+        assert [row["prompt"] for row in rows] == [
+            "original walrus\n\nsecond narwhal"
+        ], query
+
+
+def test_logs_search_separates_text_parts(mock_model, logs_db):
+    # Each text part is indexed as separate words, even where the
+    # displayed text joins parts directly the way providers send them.
+    migrate(logs_db)
+    mock_model.enqueue(
+        [
+            StreamEvent(type="text", chunk="first alpha"),
+            StreamEvent(type="reasoning", chunk="hmm"),
+            StreamEvent(type="text", chunk="second beta"),
+            StreamEvent(type="text", chunk="third gamma", message_index=1),
+        ]
+    )
+    response = mock_model.prompt(messages=[user("tell me about", "pelicans")])
+    response.text()
+    response.log_to_db(logs_db)
+    runner = CliRunner()
+    for query in ("pelicans", '"about pelicans"', '"alpha second"', '"beta third"'):
+        result = runner.invoke(
+            cli, ["logs", "-q", query, "--json"], catch_exceptions=False
+        )
+        assert result.exit_code == 0
+        assert len(json.loads(result.output)) == 1, query
 
 
 def test_logs_search_merges_legacy_rows(mock_model, logs_db):
@@ -1181,6 +1227,29 @@ def test_logs_tools(logs_db):
     assert "three" in logs_tools_output
 
 
+def test_logs_indent_json_tool_result(logs_db, mock_model):
+    response = mock_model.prompt(
+        tool_results=[
+            ToolResult(name="clock", output='{"time":[21,0,49]}', tool_call_id="tc1")
+        ]
+    )
+    response.log_to_db(logs_db)
+
+    result = CliRunner().invoke(cli, ["logs"], catch_exceptions=False)
+    assert (
+        "- **clock**: `tc1`  \n"
+        "    ```\n"
+        "    {\n"
+        '      "time": [\n'
+        "        21,\n"
+        "        0,\n"
+        "        49\n"
+        "      ]\n"
+        "    }\n"
+        "    ```\n"
+    ) in result.output
+
+
 def test_logs_repeated_tools_use_short_hash(logs_db):
     runner = CliRunner()
     code = textwrap.dedent("""
@@ -1349,6 +1418,110 @@ def test_logs_server_side_tool_results(logs_db, mock_model):
     short_result = runner.invoke(cli, ["logs", "--short"], catch_exceptions=False)
     assert short_result.exit_code == 0
     assert "shell: 17711" in short_result.output
+
+
+def test_logs_legacy_tool_result_attachment_bytes(logs_db):
+    """A legacy tool result can record its attachment bytes as a BLOB.
+    Aggregating that row into JSON must not fail, and the byte count
+    should render the same way the store's attachments do."""
+    migrate(logs_db)
+    logs_db["responses"].insert(
+        {
+            "id": "01legacyblobaaaaaaaaaaaaaa",
+            "system": None,
+            "prompt": "describe this image",
+            "response": "it is a pelican",
+            "model": "gpt-4o",
+            "datetime_utc": "2025-01-01T00:00:00",
+        },
+        alter=True,
+    )
+    logs_db["tools"].insert(
+        {
+            "id": 1,
+            "name": "view_image",
+            "description": "View an image",
+            "input_schema": "{}",
+            "plugin": "llm",
+        },
+        pk="id",
+        alter=True,
+    )
+    logs_db["tool_results"].insert(
+        {
+            "id": 1,
+            "response_id": "01legacyblobaaaaaaaaaaaaaa",
+            "tool_id": 1,
+            "name": "view_image",
+            "output": "ok",
+            "tool_call_id": "call_1",
+            "instance_id": None,
+            "exception": None,
+        },
+        pk="id",
+        alter=True,
+    )
+    logs_db["attachments"].insert(
+        {
+            "id": "att1",
+            "type": "image/png",
+            "path": None,
+            "url": None,
+            "content": b"hello",
+        },
+        pk="id",
+        alter=True,
+    )
+    logs_db["attachments"].insert_all(
+        [
+            {
+                "id": "att2",
+                "type": "image/png",
+                "path": None,
+                "url": None,
+                "content": None,
+            },
+            {
+                "id": "att3",
+                "type": "image/png",
+                "path": None,
+                "url": None,
+                "content": b"",
+            },
+        ],
+        pk="id",
+        alter=True,
+    )
+    # The "order" column decides the order attachments are listed in,
+    # not insertion order or attachment id
+    logs_db["tool_results_attachments"].insert_all(
+        [
+            {"tool_result_id": 1, "attachment_id": "att1", "order": 2},
+            {"tool_result_id": 1, "attachment_id": "att2", "order": 0},
+            {"tool_result_id": 1, "attachment_id": "att3", "order": 1},
+        ]
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["logs"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert "- **view_image**: `call_1`" in result.output
+    assert "- image/png: <5 bytes>" in result.output
+
+    json_result = runner.invoke(cli, ["logs", "--json"], catch_exceptions=False)
+    assert json_result.exit_code == 0
+    row = json.loads(json_result.output)[0]
+    (tool_result,) = row["tool_results"]
+    no_content, empty_content, stored = tool_result["attachments"]
+    # The bytes are not in the JSON, just a marker and the byte count -
+    # the same shape log_row_extras produces for stored attachments
+    assert stored["content"] is True
+    assert stored["content_length"] == 5
+    # a zero length blob and a null content both report no content
+    assert empty_content["content"] is None
+    assert empty_content["content_length"] is None
+    assert no_content["content"] is None
+    assert no_content["content_length"] is None
 
 
 def test_logs_backup(logs_db, tmp_path, monkeypatch):
