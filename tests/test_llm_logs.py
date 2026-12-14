@@ -315,6 +315,25 @@ def test_logs_extract_last_code(args, log_path):
     assert result.output == 'print("hello word")\n\n'
 
 
+@pytest.mark.parametrize("flag", ["--extract", "--extract-last"])
+@pytest.mark.parametrize("response_only", [False, True])
+def test_logs_extract_no_code(flag, response_only, mock_model, logs_db):
+    runner = CliRunner()
+    mock_model.enqueue(["A plain text response."])
+    prompt = runner.invoke(
+        cli, ["-m", "mock", "A prompt without a code block."], catch_exceptions=False
+    )
+    assert prompt.exit_code == 0
+    assert prompt.output == "A plain text response.\n"
+
+    args = ["logs", flag]
+    if response_only:
+        args.append("--response")
+    result = runner.invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 0
+    assert result.output == ""
+
+
 @pytest.mark.parametrize("arg", ("-s", "--short"))
 @pytest.mark.parametrize("usage", (None, "-u", "--usage"))
 def test_logs_short(log_path, arg, usage):

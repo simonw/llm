@@ -71,6 +71,8 @@ Or `--xl/--extract-last` for the last fenced code block:
 llm logs --extract-last
 ```
 
+Neither option prints anything if the selected log entries contain no fenced code blocks.
+
 Add `--json` to get the log messages in JSON instead:
 
 ```bash
