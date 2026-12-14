@@ -2326,7 +2326,8 @@ class _SharedResponses(_Shared):
                     pm = (part.provider_metadata or {}).get("openai") or {}
                     enc = pm.get("encrypted_content")
                     rid = pm.get("id")
-                    if enc or rid:
+                    reasoning_content = pm.get("content")
+                    if enc or rid or reasoning_content:
                         # Round-trip a previous reasoning item so the model
                         # can pick up where it left off mid-tool-call.
                         item: dict[str, Any] = {"type": "reasoning"}
@@ -2338,6 +2339,12 @@ class _SharedResponses(_Shared):
                             item["summary"] = pm["summary"]
                         else:
                             item["summary"] = []
+                        if reasoning_content:
+                            # Servers for open-weight models (llama-server,
+                            # gpt-oss hosts) return reasoning as plain text
+                            # in ``content`` instead of ``encrypted_content``
+                            # and reject a replayed item without it.
+                            item["content"] = reasoning_content
                         reasoning_items.append(item)
 
             # Reasoning items must precede the assistant message / function
@@ -2361,7 +2368,15 @@ class _SharedResponses(_Shared):
                     items.append({"role": "user", "content": "".join(text_bits)})
             elif msg.role == "assistant":
                 if text_bits:
-                    items.append({"role": "assistant", "content": "".join(text_bits)})
+                    # EasyInputMessage shape. ``type`` is optional for OpenAI
+                    # but llama-server cannot classify the item without it.
+                    items.append(
+                        {
+                            "type": "message",
+                            "role": "assistant",
+                            "content": "".join(text_bits),
+                        }
+                    )
                 items.extend(tool_call_items)
 
         return items, instructions
@@ -2501,23 +2516,27 @@ class _SharedResponses(_Shared):
         without it the model loses ~3% on SWE-bench (per OpenAI)."""
         rid = getattr(item, "id", None)
         enc = getattr(item, "encrypted_content", None)
-        summary = getattr(item, "summary", None)
         text = self._reasoning_text_from_item(item) if include_text else ""
         meta: dict[str, Any] = {}
         if rid:
             meta["id"] = rid
         if enc:
             meta["encrypted_content"] = enc
-        if summary:
-            # ``summary`` is a list of {type:"summary_text", text:"..."}
-            # objects when reasoning summaries are enabled.
+        # ``summary`` is a list of {type:"summary_text", text:"..."}
+        # objects when reasoning summaries are enabled. ``content`` is a
+        # list of {type:"reasoning_text", text:"..."} objects from servers
+        # that return unencrypted reasoning.
+        for key in ("summary", "content"):
+            value = getattr(item, key, None)
+            if not value:
+                continue
             try:
-                meta["summary"] = [
+                meta[key] = [
                     s.model_dump() if hasattr(s, "model_dump") else dict(s)
-                    for s in summary
+                    for s in value
                 ]
             except Exception:  # noqa: BLE001
-                meta["summary"] = list(summary)
+                meta[key] = list(value)
         return StreamEvent(
             type="reasoning",
             chunk=text,
@@ -2549,7 +2568,7 @@ class _SharedResponses(_Shared):
                 continue
             meta = {
                 key: item[key]
-                for key in ("id", "encrypted_content", "summary")
+                for key in ("id", "encrypted_content", "summary", "content")
                 if item.get(key)
             }
             if meta:
