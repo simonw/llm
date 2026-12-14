@@ -3,6 +3,8 @@ import inspect
 import json
 import pathlib
 import re
+import subprocess
+import sys
 from unittest.mock import ANY
 
 import click
@@ -1167,6 +1169,20 @@ def test_toolbox_logging_async(logs_db, tmpdir):
             ],
         },
     ]
+
+
+def test_get_plugins_before_importing_cli(monkeypatch):
+    # Importing llm.cli in this process has already loaded the plugins.
+    monkeypatch.setenv("LLM_LOAD_PLUGINS", "llm-echo")
+    output = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "import json, llm; print(json.dumps(llm.get_plugins()))",
+        ],
+        text=True,
+    )
+    assert [plugin["name"] for plugin in json.loads(output)] == ["llm-echo"]
 
 
 def test_plugins_command():
