@@ -696,6 +696,36 @@ def test_embed_multi_typed_attachment_conflicts(tmp_path, extra_args, expected_e
     assert expected_error in result.output
 
 
+@pytest.mark.parametrize("use_stdin", [False, True])
+def test_embed_multi_rejects_file_input_combined_with_sql(tmp_path, use_stdin):
+    csv_data = "id,content\nfile,from the file\n"
+    input_path = tmp_path / "input.csv"
+    if not use_stdin:
+        input_path.write_text(csv_data, encoding="utf-8")
+    db_path = tmp_path / "embeddings.db"
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "embed-multi",
+            "docs",
+            "-" if use_stdin else str(input_path),
+            "--sql",
+            "select 'sql' as id, 'from the query' as content",
+            "-m",
+            "embed-demo",
+            "-d",
+            str(db_path),
+        ],
+        input=csv_data if use_stdin else None,
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "Cannot use --sql with an input path" in result.output
+    assert not db_path.exists()
+
+
 @pytest.mark.parametrize("use_other_db", (True, False))
 @pytest.mark.parametrize("prefix", (None, "prefix"))
 @pytest.mark.parametrize("prepend", (None, "search_document: "))

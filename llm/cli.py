@@ -3691,6 +3691,9 @@ def embed_multi(
     if files and (input_path or sql or format):
         raise click.UsageError("Cannot use --files with --sql, input path or --format")
 
+    if input_path and sql:
+        raise click.UsageError("Cannot use --sql with an input path")
+
     if database:
         db = _cli_database(database)
     else:
