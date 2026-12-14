@@ -206,6 +206,18 @@ def test_templates_prompt_save(
         assert expected_error in result.output
 
 
+def test_templates_prompt_save_non_ascii(templates_path):
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["--system", "Réponds en français — 日本語", "--save", "unicode"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    content = (templates_path / "unicode.yaml").read_text("utf-8")
+    assert "Réponds en français — 日本語" in content
+
+
 def test_templates_error_on_missing_schema(templates_path):
     runner = CliRunner()
     runner.invoke(
