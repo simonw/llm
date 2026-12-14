@@ -47,6 +47,29 @@ def test_embed_multi_key(embed_key_demo):
     assert embed_key_demo.key is None
 
 
+def test_embed_multi_empty_iterator_skips_unbounded_model(embed_key_demo):
+    embed_key_demo.batch_size = None
+    assert list(embed_key_demo.embed_multi(iter(()))) == []
+    assert list(embed_key_demo.embed_multi(iter(()), key="sekrit")) == []
+    assert embed_key_demo.keys == []
+
+
+def test_embed_multi_unbounded_is_lazy(embed_demo):
+    embed_demo.batch_size = None
+    consumed = []
+
+    def items():
+        for text in ("", "next"):
+            consumed.append(text)
+            yield text
+
+    results = embed_demo.embed_multi(items())
+    assert next(results) == [0] * 16
+    assert consumed == [""]
+    assert list(results) == [[4] + [0] * 15]
+    assert embed_demo.batch_count == 1
+
+
 def test_embed_key_legacy_plugin_fallback():
     class LegacyKeyEmbeddingModel(llm.EmbeddingModel):
         model_id = "legacy-key"

@@ -18,7 +18,7 @@ from collections.abc import (
 )
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from itertools import islice
+from itertools import chain, islice
 from pathlib import Path
 from types import MethodType
 from typing import (
@@ -3697,7 +3697,12 @@ class EmbeddingModel(ABC, _get_key_mixin):
         iter_items = (self._prepare_input(item) for item in items)
         effective_batch_size = self.batch_size if batch_size is None else batch_size
         if effective_batch_size is None:
-            yield from self._embed_batch(iter_items, key=key)
+            # Skip empty batches without materializing the whole input.
+            try:
+                first = next(iter_items)
+            except StopIteration:
+                return
+            yield from self._embed_batch(chain((first,), iter_items), key=key)
             return
         while True:
             batch_items = list(islice(iter_items, effective_batch_size))
