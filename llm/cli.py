@@ -3781,27 +3781,35 @@ def embed_multi(
     else:
 
         def load_rows(fp):
-            return rows_from_file(fp, Format[format.upper()] if format else None)[0]
+            try:
+                file_rows, detected_format = rows_from_file(
+                    fp, Format[format.upper()] if format else None
+                )
+            except json.JSONDecodeError as ex:
+                raise click.ClickException(str(ex)) from ex
+            if detected_format != Format.NL:
+                return file_rows
 
-        try:
-            if input_path != "-":
-                # Read the file twice - first time is to get a count
-                expected_length = 0
+            def jsonl_rows():
+                try:
+                    yield from file_rows
+                except json.JSONDecodeError as ex:
+                    raise click.ClickException(str(ex)) from ex
+
+            return jsonl_rows()
+
+        if input_path != "-":
+            # Read the file twice - first time is to get a count
+            with open(input_path, "rb") as fp:
+                expected_length = sum(1 for _ in load_rows(fp))
+
+            def rows_from_input():
                 with open(input_path, "rb") as fp:
-                    for _ in load_rows(fp):
-                        expected_length += 1
+                    yield from load_rows(fp)
 
-            if input_path != "-":
-
-                def rows_from_input():
-                    with open(input_path, "rb") as fp:
-                        yield from load_rows(fp)
-
-                rows = rows_from_input()
-            else:
-                rows = load_rows(io.BufferedReader(sys.stdin.buffer))
-        except json.JSONDecodeError as ex:
-            raise click.ClickException(str(ex))
+            rows = rows_from_input()
+        else:
+            rows = load_rows(io.BufferedReader(sys.stdin.buffer))
 
     with click.progressbar(
         rows, label="Embedding", show_percent=True, length=expected_length

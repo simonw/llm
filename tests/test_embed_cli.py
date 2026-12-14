@@ -597,6 +597,35 @@ def test_embed_multi_file_input(
     assert ids == expected_ids
 
 
+@pytest.mark.parametrize("use_stdin", (False, True))
+def test_embed_multi_invalid_jsonl(tmp_path, use_stdin):
+    content = '{"id": 1, "phrase": "hello world"}\n{not json}\n'
+    source = "-"
+    if not use_stdin:
+        path = tmp_path / "phrases.jsonl"
+        path.write_text(content, encoding="utf-8")
+        source = str(path)
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "embed-multi",
+            "phrases",
+            source,
+            "-d",
+            str(tmp_path / "embeddings.db"),
+            "-m",
+            "embed-demo",
+            "--format",
+            "nl",
+        ],
+        input=content if use_stdin else None,
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "Error: Expecting property name enclosed in double quotes" in result.output
+
+
 def test_embed_multi_files_binary_store(db_factory, tmpdir):
     db_path = tmpdir / "embeddings.db"
     args = ["embed-multi", "binfiles", "-d", str(db_path), "-m", "embed-demo"]
