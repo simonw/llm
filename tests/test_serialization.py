@@ -182,6 +182,28 @@ class TestMessageDictRoundTrip:
         TypeAdapter(MessageDict).validate_python(m.to_dict())
 
 
+@pytest.mark.parametrize(
+    "details,expected",
+    [
+        (None, None),
+        ({"cached_input_tokens": 0}, 0),
+        ({"prompt_tokens_details": {"cached_tokens": 12}}, 12),
+        ({"input_tokens_details": {"cached_tokens": 12}}, 12),
+        ({"input_tokens_details": {"cached_tokens": 0}}, 0),
+        ({"output_tokens_details": {"cached_tokens": 25}}, None),
+        ({"input_tokens_details": []}, None),
+        (
+            {"cached_input_tokens": 3, "input_tokens_details": {"cached_tokens": 12}},
+            3,
+        ),
+    ],
+)
+def test_cached_input_token_usage(details, expected):
+    usage = llm.Usage(input=20, output=5, details=details)
+    assert usage.cached_input == expected
+    assert usage.input == 20
+
+
 class TestResponseDictRoundTrip:
     def test_mock_response_to_dict_matches(self, mock_model):
         mock_model.enqueue(["answer"])
@@ -190,6 +212,16 @@ class TestResponseDictRoundTrip:
 
         d = r.to_dict()
         TypeAdapter(ResponseDict).validate_python(d)
+
+    def test_cached_input_usage_survives_serialization(self, mock_model):
+        mock_model.enqueue(["answer"])
+        response = mock_model.prompt("q")
+        response.text()
+        response.set_usage(input=20, output=5, details={"cached_input_tokens": 12})
+
+        restored = llm.Response.from_dict(response.to_dict(), model=mock_model)
+        assert restored.usage().cached_input == 12
+        assert restored.usage().input == 20
 
     def test_to_dict_forces_unconsumed_response(self, mock_model):
         mock_model.enqueue(["answer"])

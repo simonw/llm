@@ -612,6 +612,9 @@ Usage(input=5,
 .. autoclass:: llm.Usage
 ```
 
+Use `response.usage().cached_input` to read the cached portion of the input token count.
+It returns `None` when the saved usage has no cached-input count, and `0` when it explicitly reports zero.
+
 (python-api-streaming-responses)=
 
 ### Streaming responses

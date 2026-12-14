@@ -720,11 +720,13 @@ Models that charge by the token should track the number of tokens used by each p
 
 Call ``response.set_usage()`` at the end of your `.execute()` method. It accepts keyword arguments `input=`, `output=` and `details=` - all three are optional. `input` and `output` should be integers, and `details` should be a dictionary that provides additional information beyond the input and output token counts.
 
-This example logs 15 input tokens, 340 output tokens and notes that 37 tokens were cached:
+Use `details["cached_input_tokens"]` to report how many of the input tokens were cached. This example logs 15 input tokens, including 7 cached input tokens, and 340 output tokens:
 
 ```python
-response.set_usage(input=15, output=340, details={"cached": 37})
+response.set_usage(input=15, output=340, details={"cached_input_tokens": 7})
 ```
+
+The count is available as `response.usage().cached_input`.
 (advanced-model-plugins-resolved-model)=
 
 ## Tracking resolved model names
