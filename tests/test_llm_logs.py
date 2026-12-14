@@ -357,6 +357,37 @@ def test_logs_short(log_path, arg, usage):
     assert output == expected
 
 
+@pytest.mark.parametrize(
+    "usage,expected",
+    (
+        pytest.param({"input": 0}, {"input": 0, "output": None}, id="zero-input"),
+        pytest.param({"output": 0}, {"input": None, "output": 0}, id="zero-output"),
+        pytest.param(
+            {"details": {"cached_tokens": 3}},
+            {"input": None, "output": None, "details": {"cached_tokens": 3}},
+            id="details-only",
+        ),
+        pytest.param({}, None, id="no-usage"),
+    ),
+)
+def test_logs_short_usage(logs_db, mock_model, usage, expected):
+    mock_model.enqueue(["hello"])
+    response = mock_model.prompt("hi")
+    response.text()
+    response.set_usage(**usage)
+    response.log_to_db(logs_db)
+
+    result = CliRunner().invoke(
+        cli, ["logs", "--short", "--usage"], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    (row,) = yaml.safe_load(result.output)
+    if expected is None:
+        assert "usage" not in row
+    else:
+        assert row["usage"] == expected
+
+
 def test_logs_short_always_includes_duration_ms(db_factory, user_path):
     log_path = str(user_path / "logs_short_duration.db")
     db = db_factory(log_path)

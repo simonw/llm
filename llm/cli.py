@@ -2209,7 +2209,11 @@ def logs_list(
                     obj["attachments"] = items
                 for key in ("prompt_fragments", "system_fragments"):
                     obj[key] = [fragment["hash"] for fragment in row[key]]
-                if usage and (row["input_tokens"] or row["output_tokens"]):
+                if usage and (
+                    row["input_tokens"] is not None
+                    or row["output_tokens"] is not None
+                    or row["token_details"]
+                ):
                     usage_details = {
                         "input": row["input_tokens"],
                         "output": row["output_tokens"],
