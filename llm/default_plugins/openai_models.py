@@ -99,6 +99,21 @@ RETIRED_ALIASES = {
 OPENAI_DEFAULT_API_BASE = "https://api.openai.com/v1"
 
 
+def _report_rate_limit(response: httpx2.Response) -> None:
+    if response.status_code == 429:
+        click.echo("Rate limit reached (HTTP 429).", err=True)
+
+
+async def _async_report_rate_limit(response: httpx2.Response) -> None:
+    _report_rate_limit(response)
+
+
+def _attach_rate_limit_hook(client, *, async_: bool = False) -> None:
+    if click.get_current_context(silent=True) is not None:
+        hook = _async_report_rate_limit if async_ else _report_rate_limit
+        client._client.event_hooks["response"].append(hook)
+
+
 def extra_models_path():
     "Path to the extra-openai-models.yaml configuration file"
     return llm.user_dir() / EXTRA_MODELS_FILENAME
@@ -547,6 +562,7 @@ class OpenAIEmbeddingModel(EmbeddingModel):
         import openai  # deferred: importing openai adds ~100ms to CLI startup
 
         client = openai.OpenAI(api_key=key)
+        _attach_rate_limit_hook(client)
         results = client.embeddings.create(**kwargs).data
         return ([float(r) for r in result.embedding] for result in results)
 
@@ -1628,9 +1644,15 @@ class _Shared:
         import openai  # deferred: importing openai adds ~100ms to CLI startup
 
         if async_:
-            return openai.AsyncOpenAI(**kwargs)
-        else:
-            return openai.OpenAI(**kwargs)
+            async_client = openai.AsyncOpenAI(**kwargs)
+            if "http_client" not in kwargs:
+                _attach_rate_limit_hook(async_client, async_=True)
+            return async_client
+
+        client = openai.OpenAI(**kwargs)
+        if "http_client" not in kwargs:
+            _attach_rate_limit_hook(client)
+        return client
 
     def build_kwargs(self, prompt, stream):
         kwargs = dict(not_nulls(prompt.options))
