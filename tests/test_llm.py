@@ -1097,3 +1097,38 @@ def test_all_third_party_imports_are_declared():
         "these modules are imported by llm/ but are not declared in "
         "pyproject.toml dependencies: " + ", ".join(sorted(undeclared))
     )
+
+
+@pytest.mark.parametrize(
+    "cli_args,expected_pip_argv",
+    [
+        (["install", "llm-openrouter"], ["pip", "install", "llm-openrouter"]),
+        (
+            ["install", "--dry-run", "llm-openrouter"],
+            ["pip", "install", "--dry-run", "llm-openrouter"],
+        ),
+        (
+            ["install", "-U", "--pre", "--dry-run", "pkg-a", "pkg-b"],
+            ["pip", "install", "--upgrade", "--pre", "--dry-run", "pkg-a", "pkg-b"],
+        ),
+    ],
+)
+def test_install_options_forwarded_to_pip(monkeypatch, cli_args, expected_pip_argv):
+    captured = {}
+
+    def fake_run_module(mod_name, run_name=None):
+        captured["mod_name"] = mod_name
+        captured["run_name"] = run_name
+        captured["argv"] = list(sys.argv)
+
+    monkeypatch.setattr("llm.cli.run_module", fake_run_module)
+    monkeypatch.setattr(sys, "argv", list(sys.argv))
+
+    runner = CliRunner()
+    result = runner.invoke(cli, cli_args)
+    assert result.exit_code == 0, result.output
+    assert captured == {
+        "mod_name": "pip",
+        "run_name": "__main__",
+        "argv": expected_pip_argv,
+    }
