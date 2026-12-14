@@ -826,6 +826,33 @@ def test_schema_using_dsl(db_factory, mock_model, tmpdir, monkeypatch, args, exp
     assert json.loads(rows[0]["content"]) == expected
 
 
+@pytest.mark.parametrize("separator", ["\n", "\r\n"])
+@pytest.mark.parametrize("option", ["--schema", "--schema-multi"])
+def test_schema_with_untyped_fields_on_separate_lines(
+    db_factory, mock_model, tmpdir, monkeypatch, separator, option
+):
+    user_path = tmpdir / "user"
+    monkeypatch.setenv("LLM_USER_PATH", str(user_path))
+    mock_model.enqueue(['{"name": "Cleo", "breed": "collie"}'])
+
+    result = CliRunner().invoke(
+        cli,
+        ["prompt", "-m", "mock", option, separator.join(["name", "breed"])],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    row = next(db_factory(str(user_path / "logs.db"))["schemas"].rows)
+    schema = json.loads(row["content"])
+    if option == "--schema-multi":
+        schema = schema["properties"]["items"]["items"]
+    assert schema == {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "breed": {"type": "string"}},
+        "required": ["name", "breed"],
+    }
+
+
 def test_schema_using_invalid_dsl(tmpdir, monkeypatch):
     monkeypatch.setenv("LLM_USER_PATH", str(tmpdir / "user"))
     result = CliRunner().invoke(
