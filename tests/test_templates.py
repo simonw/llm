@@ -10,7 +10,7 @@ import yaml
 from click.testing import CliRunner
 
 from llm import Template, Toolbox, hookimpl, user_dir
-from llm.cli import cli
+from llm.cli import _tools_from_code, cli, load_template
 from llm.plugins import pm
 
 
@@ -204,6 +204,40 @@ def test_templates_prompt_save(
     else:
         assert result.exit_code == 1
         assert expected_error in result.output
+
+
+def test_templates_prompt_save_functions_files(templates_path, tmp_path, monkeypatch):
+    # --functions file paths should be saved as their code, not as the paths
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    pathlib.Path("one.py").write_text("def one():\n    return 1\n", "utf-8")
+    pathlib.Path("two.py").write_text("def two():\n    return 2\n", "utf-8")
+    inline = "def three():\n    return 3"
+    result = CliRunner().invoke(
+        cli,
+        ["--functions", "one.py", "--functions", "two.py", "--functions", inline]
+        + ["--system", "use tools", "--save", "saved"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    yaml_data = yaml.safe_load((templates_path / "saved.yaml").read_text("utf-8"))
+    assert yaml_data == {
+        "system": "use tools",
+        "functions": (
+            "def one():\n    return 1\n\n\n"
+            "def two():\n    return 2\n\n\n"
+            "def three():\n    return 3"
+        ),
+    }
+    # The saved template should work from any directory
+    monkeypatch.chdir(tmp_path)
+    template = load_template("saved")
+    assert [tool.name for tool in _tools_from_code(template.functions)] == [
+        "one",
+        "two",
+        "three",
+    ]
 
 
 def test_templates_error_on_missing_schema(templates_path):
