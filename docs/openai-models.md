@@ -47,7 +47,7 @@ OpenAI Responses: gpt-5.5
 OpenAI Responses: gpt-5.5-2026-04-23
 OpenAI Responses: gpt-5.6-sol
 OpenAI Responses: gpt-5.6-terra
-OpenAI Responses: gpt-5.6-luna (aliases: luna)
+OpenAI Responses: gpt-5.6-luna
 OpenAI Responses: gpt-6-astra
 OpenAI Responses: gpt-6-sol
 OpenAI Responses: gpt-6-luna
@@ -57,7 +57,6 @@ OpenAI Responses: gpt-6.2-astra
 OpenAI Responses: gpt-6.2-sol
 OpenAI Responses: gpt-6.3-astra
 OpenAI Responses: chat-latest
-OpenAI Responses: q4
 ```
 <!-- [[[end]]] -->
 

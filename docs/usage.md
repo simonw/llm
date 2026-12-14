@@ -1099,7 +1099,7 @@ OpenAI Responses: gpt-5.6-terra
   Keys:
     key: openai
     env_var: OPENAI_API_KEY
-OpenAI Responses: gpt-5.6-luna (aliases: luna)
+OpenAI Responses: gpt-5.6-luna
   Options:
     temperature: float
     max_tokens: int
@@ -1369,32 +1369,6 @@ OpenAI Responses: chat-latest
   Keys:
     key: openai
     env_var: OPENAI_API_KEY
-OpenAI Responses: q4
-  Options:
-    temperature: float
-    max_tokens: int
-    top_p: float
-    frequency_penalty: float
-    presence_penalty: float
-    stop: str
-    logit_bias: dict, str
-    seed: int
-    json_object: boolean
-    chat_completions: boolean
-    image_detail: str
-  Features:
-  - streaming
-  - async
-Echo: echo
-  Options:
-    example_bool: boolean
-      Example boolean option
-  Attachment types:
-    image/gif, image/jpeg, image/png
-  Features:
-  - streaming
-  - tools
-  - async
 
 ```
 <!-- [[[end]]] -->
