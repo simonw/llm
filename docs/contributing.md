@@ -48,6 +48,19 @@ just docs
 ```
 This will start a live preview server, using [sphinx-autobuild](https://pypi.org/project/sphinx-autobuild/).
 
+
+For a one-shot HTML build without a preview server, run these commands from
+the repository root in an activated virtual environment:
+
+```bash
+python -m pip install -e . -r docs/requirements.txt
+python -m sphinx -b html docs docs/_build/html
+```
+
+Open `docs/_build/html/index.html` to inspect the result. This build uses the
+checked-in CLI examples; it does not regenerate them. If you change CLI help,
+run the Cog step below before building.
+
 The CLI `--help` examples in the documentation are managed using [Cog](https://github.com/nedbat/cog). Update those files like this:
 ```bash
 just cog
