@@ -2603,7 +2603,7 @@ def templates_list():
     for file in path.glob("*.yaml"):
         name = file.stem
         try:
-            template = load_template(name)
+            template = _parse_yaml_template(name, _read_text_file(file))
         except LoadTemplateError:
             # Skip invalid templates
             continue
