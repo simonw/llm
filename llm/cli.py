@@ -4351,8 +4351,8 @@ def set_model_option(model_id: str, key: str, value: Any) -> None:
     if path.exists():
         try:
             options = json.loads(path.read_text())
-        except json.JSONDecodeError:
-            options = {}
+        except json.JSONDecodeError as ex:
+            raise click.ClickException(f"Invalid JSON in {path}: {ex}") from ex
     else:
         options = {}
 
