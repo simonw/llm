@@ -893,6 +893,51 @@ async def test_tool_conversation_settings_async():
     assert len(after_collected) == 2
 
 
+def test_explicit_empty_tools_overrides_conversation_tools():
+    def lookup(query: str) -> str:
+        "Look up a value."
+        return query
+
+    model = llm.get_model("echo")
+    conversation = model.conversation(tools=[lookup])
+
+    # An explicit empty list means "no tools this turn", not "use the defaults"
+    for response in (
+        conversation.prompt("no tools", tools=[]),
+        conversation.chain("no tools", tools=[]),
+    ):
+        assert [tool.name for tool in response.prompt.tools] == []
+
+    # Omitting tools still inherits the conversation defaults
+    for response in (
+        conversation.prompt("no tools"),
+        conversation.chain("no tools"),
+    ):
+        assert [tool.name for tool in response.prompt.tools] == ["lookup"]
+
+
+@pytest.mark.asyncio
+async def test_explicit_empty_tools_overrides_conversation_tools_async():
+    def lookup(query: str) -> str:
+        "Look up a value."
+        return query
+
+    model = llm.get_async_model("echo")
+    conversation = model.conversation(tools=[lookup])
+
+    for response in (
+        conversation.prompt("no tools", tools=[]),
+        conversation.chain("no tools", tools=[]),
+    ):
+        assert [tool.name for tool in response.prompt.tools] == []
+
+    for response in (
+        conversation.prompt("no tools"),
+        conversation.chain("no tools"),
+    ):
+        assert [tool.name for tool in response.prompt.tools] == ["lookup"]
+
+
 def test_provider_managed_tool_execution_uses_response_context():
     events = []
     implementation_call = {}
