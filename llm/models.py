@@ -1963,10 +1963,13 @@ class Response(_BaseResponse):
         response has pending calls but no tool implementations).
         """
         tool_results = []
-        if before_call is None:
-            before_call = cast(BeforeCallSync | None, self.before_call)
-        if after_call is None:
-            after_call = cast(AfterCallSync | None, self.after_call)
+        effective_before_call = self.before_call
+        effective_after_call = self.after_call
+        if before_call is not None:
+            effective_before_call = before_call
+        if after_call is not None:
+            effective_after_call = after_call
+
         effective_tools = _wrap_tools(tools) if tools is not None else self.prompt.tools
         tools_by_name = {
             tool.name: tool for tool in effective_tools if isinstance(tool, Tool)
@@ -1985,9 +1988,9 @@ class Response(_BaseResponse):
             tool: Tool | None = tools_by_name.get(tool_call.name)
             # Tool could be None if the tool was not found in the prompt tools,
             # but we still call the before_call method:
-            if before_call:
+            if effective_before_call is not None:
                 try:
-                    cb_result = before_call(tool, tool_call)
+                    cb_result = effective_before_call(tool, tool_call)
                     if inspect.isawaitable(cb_result):
                         raise TypeError(
                             "Asynchronous 'before_call' callback provided to a synchronous tool execution context. "
@@ -2071,8 +2074,8 @@ class Response(_BaseResponse):
                 exception=exception,
             )
 
-            if after_call:
-                cb_result = after_call(tool, tool_call, tool_result_obj)
+            if effective_after_call is not None:
+                cb_result = effective_after_call(tool, tool_call, tool_result_obj)
                 if inspect.isawaitable(cb_result):
                     raise TypeError(
                         "Asynchronous 'after_call' callback provided to a synchronous tool execution context. "
@@ -2343,10 +2346,13 @@ class AsyncResponse(_BaseResponse):
         list instead of ``self.prompt.tools`` (used when a rehydrated
         response has pending calls but no tool implementations).
         """
-        if before_call is None:
-            before_call = cast(BeforeCallAsync | None, self.before_call)
-        if after_call is None:
-            after_call = cast(AfterCallAsync | None, self.after_call)
+        effective_before_call = self.before_call
+        effective_after_call = self.after_call
+        if before_call is not None:
+            effective_before_call = before_call
+        if after_call is not None:
+            effective_after_call = after_call
+
         if tool_calls_list is None:
             tool_calls_list = await self.tool_calls()
         effective_tools = _wrap_tools(tools) if tools is not None else self.prompt.tools
@@ -2382,9 +2388,9 @@ class AsyncResponse(_BaseResponse):
                 # the provider still receives a result for every tool
                 # call. before_call fires even though the tool is
                 # unavailable.
-                if before_call:
+                if effective_before_call is not None:
                     try:
-                        cb = before_call(tool, tc)
+                        cb = effective_before_call(tool, tc)
                         if inspect.isawaitable(cb):
                             await cb
                     except CancelToolCall as ex:
@@ -2422,9 +2428,9 @@ class AsyncResponse(_BaseResponse):
 
                 async def run_async(tc=tc, tool=tool, idx=idx):
                     # before_call inside the task
-                    if before_call:
+                    if effective_before_call is not None:
                         try:
-                            cb = before_call(tool, tc)
+                            cb = effective_before_call(tool, tc)
                             if inspect.isawaitable(cb):
                                 await cb
                         except CancelToolCall as ex:
@@ -2469,8 +2475,8 @@ class AsyncResponse(_BaseResponse):
                     )
 
                     # after_call inside the task
-                    if tool is not None and after_call:
-                        cb2 = after_call(tool, tc, tr)
+                    if tool is not None and effective_after_call is not None:
+                        cb2 = effective_after_call(tool, tc, tr)
                         if inspect.isawaitable(cb2):
                             await cb2
 
@@ -2481,9 +2487,9 @@ class AsyncResponse(_BaseResponse):
 
             else:
                 # Sync implementation: do hooks and call inline
-                if before_call:
+                if effective_before_call is not None:
                     try:
-                        cb = before_call(tool, tc)
+                        cb = effective_before_call(tool, tc)
                         if inspect.isawaitable(cb):
                             await cb
                     except CancelToolCall as ex:
@@ -2537,8 +2543,8 @@ class AsyncResponse(_BaseResponse):
                 )
 
                 try:
-                    if after_call:
-                        cb2 = after_call(tool, tc, tr)
+                    if effective_after_call is not None:
+                        cb2 = effective_after_call(tool, tc, tr)
                         if inspect.isawaitable(cb2):
                             await cb2
                 except Exception as ex:  # noqa: BLE001
