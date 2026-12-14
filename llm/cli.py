@@ -1666,10 +1666,21 @@ def logs_status():
 def backup(path):
     "Backup your logs database to this file"
     logs_path = logs_db_path()
+    if not logs_path.exists():
+        raise click.ClickException(f"No log database found at {logs_path}")
     path = pathlib.Path(path)
-    db = _cli_database(logs_path)
+    source_path = logs_path.absolute()
+    if not source_path.is_absolute():
+        # Older pathlib can leave a Windows path relative to another drive.
+        source_path = pathlib.Path(os.path.abspath(logs_path))
+    source_uri = source_path.as_uri()
+    if source_uri.startswith("file://") and not source_uri.startswith("file:///"):
+        # Keep a UNC host in the path because SQLite rejects URI authorities.
+        source_uri = "file:////" + source_uri.removeprefix("file://")
     try:
-        db.execute("vacuum into ?", [str(path)])
+        db = _cli_database(sqlite3.connect(source_uri + "?mode=rw", uri=True))
+        # Keep the destination a literal path on a URI-enabled connection.
+        db.execute("vacuum into ?", [str(path.absolute())])
     except Exception as ex:  # noqa: BLE001
         raise click.ClickException(str(ex))
     click.echo(f"Backed up {_human_readable_size(path.stat().st_size)} to {path}")
