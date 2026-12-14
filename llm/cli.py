@@ -1314,8 +1314,8 @@ def chat(
     # Now resolve the model
     try:
         model = get_model(model_id)
-    except KeyError:
-        raise click.ClickException(f"'{model_id}' is not a known model")
+    except UnknownModelError as ex:
+        raise click.ClickException(str(ex))
 
     if not model.supports_conversation:
         raise click.ClickException(f"{model} does not support conversations")

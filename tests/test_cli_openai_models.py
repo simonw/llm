@@ -855,3 +855,20 @@ def test_retired_model_can_be_configured_as_extra_model(user_path):
         "- model_id: gpt-4\n  model_name: gpt-4\n", "utf-8"
     )
     assert llm.get_model("gpt-4").model_id == "gpt-4"
+
+
+@pytest.mark.parametrize(
+    "args",
+    (
+        ["prompt", "-m", "gpt-4", "hi"],
+        ["prompt", "-m", "gpt-4", "--async", "hi"],
+        ["chat", "-m", "gpt-4"],
+        ["tools", "-m", "gpt-4"],
+    ),
+)
+def test_cli_retired_model_error(user_path, args):
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: Unknown model: gpt-4 (OpenAI shut this model down on 2026-10-23)\n"
+    )

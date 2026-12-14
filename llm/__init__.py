@@ -310,7 +310,12 @@ def get_model_aliases() -> dict[str, Model]:
 
 
 class UnknownModelError(KeyError):
-    pass
+    def __str__(self) -> str:
+        # KeyError's str() is the repr of its key, which would wrap the
+        # message in quotes when it is shown as an error
+        if len(self.args) == 1:
+            return str(self.args[0])
+        return super().__str__()
 
 
 def _unknown_model_message(name: str) -> str:
