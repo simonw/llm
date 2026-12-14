@@ -49,6 +49,52 @@ def test_template_evaluate(
         assert system == expected_system
 
 
+@pytest.mark.parametrize(
+    "defaults,params,expected_prompt,expected_error",
+    (
+        ({"input": "otters"}, {}, "S: otters", None),
+        (None, {"input": "beavers"}, "S: beavers", None),
+        ({"input": "otters"}, {"input": "beavers"}, "S: beavers", None),
+        (None, {}, None, "Missing variables: input"),
+    ),
+)
+def test_template_evaluate_no_input(defaults, params, expected_prompt, expected_error):
+    t = Template(name="t", prompt="S: $input", defaults=defaults)
+    if expected_error:
+        with pytest.raises(Template.MissingVariables) as ex:
+            t.evaluate(None, params)
+        assert ex.value.args[0] == expected_error
+    else:
+        assert t.evaluate(None, params) == (expected_prompt, None)
+
+
+@mock.patch.dict(os.environ, {"OPENAI_API_KEY": "X"})
+@pytest.mark.parametrize(
+    "extra_args,expected_content",
+    (
+        ([], "Write about otters"),
+        (["-p", "input", "beavers"], "Write about beavers"),
+    ),
+)
+def test_execute_template_without_input_uses_default(
+    templates_path, mocked_openai_chat, extra_args, expected_content
+):
+    (templates_path / "about.yaml").write_text(
+        "prompt: 'Write about $input'\ndefaults:\n  input: otters\n", "utf-8"
+    )
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["--no-stream", "-m", "gpt-4o-mini", "-t", "about"] + extra_args,
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    last_request = mocked_openai_chat.get_requests()[-1]
+    assert json.loads(last_request.content)["messages"] == [
+        {"role": "user", "content": expected_content}
+    ]
+
+
 def test_templates_list_no_templates_found():
     runner = CliRunner()
     result = runner.invoke(cli, ["templates", "list"])
