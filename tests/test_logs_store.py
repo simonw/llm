@@ -15,6 +15,7 @@ from click.testing import CliRunner
 
 import llm
 from llm.cli import cli
+from llm.default_plugins.openai_models import WebSearch
 from llm.logs import (
     LogStore,
     canonical_json,
@@ -683,6 +684,54 @@ class TestCliContinuation:
         assert len(chain) == 4
         assert chain[0].parts[0].text == "First"
 
+    @pytest.mark.parametrize("mode", ["prompt", "async", "chat"])
+    def test_continue_with_replacement_model(self, mode, mock_model, async_mock_model):
+        original_model = async_mock_model if mode == "async" else mock_model
+        mock_model.model_id = async_mock_model.model_id = "retired-model"
+        original_model.enqueue(["First reply"])
+        args = ["--async"] if mode == "async" else []
+        run("-m", "retired-model", "First prompt", *args)
+
+        mock_model.model_id = async_mock_model.model_id = "mock"
+        if mode == "prompt":
+            failed = CliRunner().invoke(cli, ["-c", "Second prompt"])
+            assert failed.exit_code == 1
+            assert "Unknown model: retired-model" in failed.output
+
+        original_model.enqueue(["Second reply"])
+        if mode == "chat":
+            result = CliRunner().invoke(
+                cli, ["chat", "-c", "-m", "mock"], input="Second prompt\nexit\n"
+            )
+            assert result.exit_code == 0, result.output
+        else:
+            result = run("-c", "-m", "mock", "Second prompt", *args)
+        assert "Second reply" in result.output
+
+        prompt = original_model.history[-1][0]
+        assert [message.parts[0].text for message in prompt.messages] == [
+            "First prompt",
+            "First reply",
+            "Second prompt",
+        ]
+        logged = json.loads(run("logs", "--json").output)
+        assert [row["model"] for row in logged] == ["retired-model", "mock"]
+        assert logged[0]["conversation_id"] == logged[1]["conversation_id"]
+
+    def test_replacement_does_not_silently_drop_a_saved_tool(
+        self, monkeypatch, mock_model
+    ):
+        monkeypatch.setattr(
+            type(mock_model), "supported_server_side_tools", (WebSearch,)
+        )
+        mock_model.enqueue(["First reply"])
+        run("-m", "mock", "-T", "WebSearch", "First prompt")
+
+        result = CliRunner().invoke(cli, ["-c", "-m", "echo", "Second prompt"])
+        assert result.exit_code == 1
+        assert "Tool(s) WebSearch(" in result.output
+        assert "not found." in result.output
+
     def test_continuing_writes_only_the_new_messages(self, cli_store):
         run("-m", "echo", "First")
         before = cli_store.db["messages"].count
@@ -726,8 +775,9 @@ class TestLoadedMessages:
 
 
 class TestLegacyConversations:
+    @pytest.mark.parametrize("stored_model", ["echo", "retired-model"])
     def test_continuing_a_conversation_with_no_thread_still_works(
-        self, db_factory, user_path
+        self, db_factory, user_path, mock_model, stored_model
     ):
         # Conversations logged before this schema existed have no thread,
         # so `-c` has to fall back to rebuilding from the legacy rows.
@@ -737,16 +787,18 @@ class TestLegacyConversations:
         db = db_factory(path)
         migrate(db)
         db["conversations"].insert(
-            {"id": "01aaaaaaaaaaaaaaaaaaaaaaaa", "name": "First", "model": "echo"}
+            {"id": "01aaaaaaaaaaaaaaaaaaaaaaaa", "name": "First", "model": stored_model}
         )
         db["responses"].insert(
             {
                 "id": "01aaaaaaaaaaaaaaaaaaaaaaab",
-                "model": "echo",
+                "model": stored_model,
                 "prompt": "First",
                 "system": None,
                 "prompt_json": None,
-                "options_json": "{}",
+                "options_json": (
+                    '{"old_model_setting": true}' if stored_model != "echo" else "{}"
+                ),
                 "response": "First response",
                 "response_json": None,
                 "conversation_id": "01aaaaaaaaaaaaaaaaaaaaaaaa",
@@ -758,8 +810,18 @@ class TestLegacyConversations:
         )
         db.close()
 
-        result = run("-m", "echo", "Second", "-c")
-        assert "First" in result.output
+        mock_model.enqueue(["Second response"])
+        assert run("-m", "mock", "Second", "-c").output == "Second response\n"
+        mock_model.enqueue(["Third response"])
+        assert run("Third", "-c").output == "Third response\n"
+        prompt = mock_model.history[-1][0]
+        assert [message.parts[0].text for message in prompt.messages] == [
+            "First",
+            "First response",
+            "Second",
+            "Second response",
+            "Third",
+        ]
 
 
 # ---- logging through the library API ---------------------------------
