@@ -4486,7 +4486,7 @@ def _tools_from_code(code_or_path: str) -> list[Tool]:
 
 def _format_tool_output(output: str) -> str:
     try:
-        return json.dumps(json.loads(output), indent=2)
+        return json.dumps(json.loads(output), indent=2, ensure_ascii=False)
     except (ValueError, RecursionError):
         return output
 
