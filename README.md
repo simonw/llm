@@ -83,7 +83,7 @@ uvx llm openai endpoint http://localhost:1234/v1 \
 
 Add `--key your-api-key` if the endpoint requires authentication. See [Run against an endpoint without configuring it](https://llm.datasette.io/en/stable/other-models.html#openai-endpoint) for more options.
 
-If you have an [OpenAI API key](https://platform.openai.com/api-keys) key you can run this:
+If you have an [OpenAI API key](https://platform.openai.com/api-keys) you can run this:
 
 ```bash
 # Paste your OpenAI API key into this
