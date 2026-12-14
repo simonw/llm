@@ -1006,7 +1006,7 @@ Options:
   --at, --attachment-type <TEXT TEXT>...
                                   Attachment with explicit mimetype,
                                   --at image.jpg image/jpeg
-  -n, --number INTEGER            Number of results to return
+  -n, --number INTEGER RANGE      Number of results to return  [x>=0]
   -p, --plain                     Output in plain text format
   -d, --database FILE
   --prefix TEXT                   Just IDs with this prefix
