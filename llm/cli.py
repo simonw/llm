@@ -1939,10 +1939,7 @@ def logs_list(
         )
         raise click.ClickException(f"Cannot use --short and {invalid} together")
 
-    if response and not current_conversation and not conversation_id:
-        current_conversation = True
-
-    if current_conversation:
+    if not conversation_id and (current_conversation or response):
         try:
             # Thread ids are conversation ids and both id spaces are
             # ULIDs, so the most recent of either world wins.
