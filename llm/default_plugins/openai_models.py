@@ -1598,9 +1598,10 @@ class _Shared:
     def set_usage(self, response, usage):
         if not usage:
             return
-        input_tokens = usage.pop("prompt_tokens")
-        output_tokens = usage.pop("completion_tokens")
-        usage.pop("total_tokens")
+        usage = usage.copy()
+        input_tokens = usage.pop("prompt_tokens", None)
+        output_tokens = usage.pop("completion_tokens", None)
+        usage.pop("total_tokens", None)
         response.set_usage(
             input=input_tokens, output=output_tokens, details=simplify_usage_dict(usage)
         )
@@ -3323,6 +3324,7 @@ class Completion(Chat):
             )
             response.response_json = remove_dict_none_values(completion.model_dump())
             yield completion.choices[0].text
+        self.set_usage(response, response.response_json.get("usage"))
         response._prompt_json = redact_data({"messages": messages})
 
 

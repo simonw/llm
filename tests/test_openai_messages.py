@@ -4,7 +4,7 @@ import pytest
 from pytest_httpx2 import IteratorStream
 
 import llm
-from llm.default_plugins.openai_models import Chat
+from llm.default_plugins.openai_models import Chat, Completion
 from llm.models import Prompt
 
 API_KEY = "badkey"
@@ -771,3 +771,44 @@ async def test_chain_does_not_run_tool_with_invalid_json_arguments(httpx2_mock, 
             + bad_arguments,
         }
     ]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+        {"prompt_tokens": 5, "completion_tokens": 0},
+        None,
+    ],
+)
+def test_completion_usage(httpx2_mock, stream, usage):
+    url = "https://example.com/v1/completions"
+    result = {
+        "id": "cmpl-1",
+        "object": "text_completion",
+        "created": 1700000000,
+        "model": "local",
+        "choices": [{"index": 0, "text": "Hello", "finish_reason": "stop"}],
+    }
+    if stream:
+        chunks = [result]
+        if usage:
+            chunks.append({**result, "choices": [], "usage": usage})
+        httpx2_mock.add_response(
+            url=url,
+            headers={"Content-Type": "text/event-stream"},
+            stream=IteratorStream(
+                [f"data: {json.dumps(chunk)}\n\n".encode() for chunk in chunks]
+                + [b"data: [DONE]\n\n"]
+            ),
+        )
+    else:
+        httpx2_mock.add_response(url=url, json={**result, "usage": usage})
+
+    model = Completion("local", api_base="https://example.com/v1")
+    response = model.prompt("hi", key=API_KEY, stream=stream)
+    assert response.text() == "Hello"
+    assert response.usage().input == (usage or {}).get("prompt_tokens")
+    assert response.usage().output == (usage or {}).get("completion_tokens")
+    assert response.json().get("usage") == usage
