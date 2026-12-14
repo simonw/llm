@@ -311,6 +311,27 @@ def test_schema_dsl_unknown_type(schema, field_name, unknown_type):
     )
 
 
+@pytest.mark.parametrize(
+    ("schema", "invalid_field", "extra"),
+    (
+        ("name, age int active bool", "age int active bool", "active bool"),
+        ("name str extra", "name str extra", "extra"),
+        (
+            "age int active bool: whether active",
+            "age int active bool: whether active",
+            "active bool",
+        ),
+    ),
+)
+def test_schema_dsl_missing_separator(schema, invalid_field, extra):
+    with pytest.raises(ValueError) as ex:
+        schema_dsl(schema)
+    assert str(ex.value) == (
+        f"Invalid schema DSL: field {invalid_field!r} has unexpected extra "
+        f"tokens {extra!r} - separate fields with commas or newlines"
+    )
+
+
 def test_schema_dsl_duplicate_field_name():
     with pytest.raises(ValueError) as ex:
         schema_dsl("name, age int, name")
