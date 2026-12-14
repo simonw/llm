@@ -5,6 +5,7 @@ import textwrap
 from importlib.metadata import version
 from unittest import mock
 
+import httpx2
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -466,6 +467,16 @@ def test_execute_prompt_from_template_url(httpx2_mock, template, expected):
         assert json.loads(result.output.strip()) == expected
     else:
         assert result.output.strip() == expected
+
+
+def test_prompt_template_url_transport_error(httpx2_mock):
+    url = "https://example.com/prompt.yaml"
+    httpx2_mock.add_exception(httpx2.ConnectTimeout("Connection timed out"), url=url)
+    result = CliRunner().invoke(cli, ["-t", url, "-m", "echo"], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert result.output == (
+        f"Error: Could not load template {url}: Connection timed out\n"
+    )
 
 
 def test_execute_prompt_from_template_path(tmp_path):
