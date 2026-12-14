@@ -560,8 +560,19 @@ def tool_options(fn):
     return fn
 
 
+class _CliGroup(DefaultGroup):
+    def main(self, *args, **kwargs):
+        # On Windows Click expands wildcards, ~ and environment variables in
+        # command-line arguments, even quoted ones. Turn that off so arguments
+        # such as --files docs '*.md' or a prompt containing $HOME reach LLM
+        # unchanged, as they do on other platforms:
+        # https://github.com/simonw/llm/issues/277
+        kwargs.setdefault("windows_expand_args", False)
+        return super().main(*args, **kwargs)
+
+
 @click.group(
-    cls=DefaultGroup,
+    cls=_CliGroup,
     default="prompt",
     default_if_no_args=True,
     context_settings={"help_option_names": ["-h", "--help"]},

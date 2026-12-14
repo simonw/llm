@@ -1,4 +1,5 @@
 import ast
+import io
 import json
 import os
 import pathlib
@@ -22,6 +23,22 @@ def test_version():
     result = runner.invoke(cli, ["--version"])
     assert result.exit_code == 0
     assert result.output.startswith("cli, version ")
+
+
+@pytest.mark.parametrize("prompt", ("*.txt", "$LLM_TEST_EXPAND"))
+def test_arguments_not_expanded_by_click(prompt, monkeypatch, capsys, tmp_path):
+    # https://github.com/simonw/llm/issues/277
+    # Click only does this on Windows, to arguments it reads from sys.argv
+    (tmp_path / "a.txt").touch()
+    (tmp_path / "b.txt").touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LLM_TEST_EXPAND", "expanded-value")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(sys, "argv", ["llm", "-m", "echo", "--no-log", prompt])
+    with pytest.raises(SystemExit) as ex:
+        cli()
+    assert ex.value.code == 0
+    assert json.loads(capsys.readouterr().out)["prompt"] == prompt
 
 
 @pytest.mark.parametrize("custom_database_path", (False, True))
