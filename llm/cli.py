@@ -3781,7 +3781,21 @@ def embed_multi(
     else:
 
         def load_rows(fp):
-            return rows_from_file(fp, Format[format.upper()] if format else None)[0]
+            input_rows, input_format = rows_from_file(
+                fp, Format[format.upper()] if format else None
+            )
+            if input_format in (Format.JSON, Format.NL):
+                # JSON object key order does not determine a named ID. Keep the
+                # existing first-column fallback for records without an "id".
+                return (
+                    (
+                        {"id": row["id"], **row}
+                        if isinstance(row, dict) and "id" in row
+                        else row
+                    )
+                    for row in input_rows
+                )
+            return input_rows
 
         try:
             if input_path != "-":

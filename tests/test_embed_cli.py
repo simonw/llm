@@ -597,6 +597,42 @@ def test_embed_multi_file_input(
     assert ids == expected_ids
 
 
+@pytest.mark.parametrize(
+    "source,file_format",
+    [
+        ('[{"phrase": "hello world", "id": "record-1", "extra": "extra text"}]', None),
+        ('{"phrase": "hello world", "id": "record-1", "extra": "extra text"}\n', "nl"),
+        (
+            '[{"key": "record-1", "phrase": "hello world", "extra": "extra text"}]',
+            "json",
+        ),
+        ("key,phrase,id\nrecord-1,hello world,extra text\n", "csv"),
+    ],
+)
+def test_embed_multi_json_id_does_not_depend_on_key_order(
+    db_factory, tmp_path, source, file_format
+):
+    db_path = tmp_path / "embeddings.db"
+    args = [
+        "embed-multi",
+        "phrases",
+        "-",
+        "-d",
+        str(db_path),
+        "-m",
+        "embed-demo",
+        "--store",
+    ]
+    if file_format:
+        args.extend(["--format", file_format])
+    result = CliRunner().invoke(cli, args, input=source, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    rows = list(db_factory(str(db_path))["embeddings"].rows)
+    assert [(row["id"], row["content"]) for row in rows] == [
+        ("record-1", "hello world extra text")
+    ]
+
+
 def test_embed_multi_files_binary_store(db_factory, tmpdir):
     db_path = tmpdir / "embeddings.db"
     args = ["embed-multi", "binfiles", "-d", str(db_path), "-m", "embed-demo"]
