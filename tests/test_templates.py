@@ -223,6 +223,21 @@ def test_templates_error_on_missing_schema(templates_path):
     assert result2.output == "Error: Invalid template: bad_template\n"
 
 
+def test_templates_prompt_save_non_ascii(templates_path):
+    # Non-ASCII text should be written as-is, not escaped:
+    # https://github.com/simonw/llm/issues/2005
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["--system", "Réponds en français — 日本語", "--save", "frtest"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    saved = (templates_path / "frtest.yaml").read_text("utf-8")
+    assert "Réponds en français — 日本語" in saved
+    assert yaml.safe_load(saved) == {"system": "Réponds en français — 日本語"}
+
+
 @mock.patch.dict(os.environ, {"OPENAI_API_KEY": "X"})
 @pytest.mark.parametrize(
     "template,input_text,extra_args,expected_model,expected_input,expected_error,expected_options",
