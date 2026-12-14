@@ -597,6 +597,38 @@ def test_embed_multi_file_input(
     assert ids == expected_ids
 
 
+@pytest.mark.parametrize(
+    "extra_args,input",
+    (
+        (("--sql", "select 1"), None),
+        (("--format", "json"), '[{"id": 1}, {"id": 2}]'),
+        (("--format", "nl"), '{"id": 1}\n'),
+    ),
+)
+def test_embed_multi_row_without_content_is_an_error(
+    db_factory, tmpdir, extra_args, input
+):
+    # A row with an ID and no content columns used to crash with an IndexError
+    db_path = tmpdir / "embeddings.db"
+    args = [
+        "embed-multi",
+        "no-content",
+        "-d",
+        str(db_path),
+        "-m",
+        "embed-demo",
+        *extra_args,
+    ]
+    if input is not None:
+        args.append("-")
+    result = CliRunner().invoke(cli, args, input=input)
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert "Error: Row " in result.output
+    assert "has only one column" in result.output
+    assert "remaining columns are joined to make the content" in result.output
+
+
 def test_embed_multi_files_binary_store(db_factory, tmpdir):
     db_path = tmpdir / "embeddings.db"
     args = ["embed-multi", "binfiles", "-d", str(db_path), "-m", "embed-demo"]

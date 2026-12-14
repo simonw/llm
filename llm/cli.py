@@ -3810,6 +3810,14 @@ def embed_multi(
         def tuples() -> Iterable[tuple[str, Attachment | bytes | str]]:
             for row in rows:
                 values = list(row.values())
+                if len(values) < 2:
+                    # A row with only an ID has nothing to embed - report that
+                    # as a clean error rather than an IndexError traceback
+                    raise click.ClickException(
+                        "Row {!r} has only one column - the first column is used as "
+                        "the ID and the remaining columns are joined to make the "
+                        "content".format(values[0] if values else "")
+                    )
                 id: str = prefix + str(values[0])
                 content: Attachment | bytes | str | None = None
                 if isinstance(values[1], Attachment):
