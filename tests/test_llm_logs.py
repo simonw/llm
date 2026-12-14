@@ -727,6 +727,26 @@ def test_logs_schema_data_ids(db_factory, schema_log_path):
         assert row["conversation_id"] != row["response_id"]
 
 
+def test_logs_data_ids_with_non_object_json(logs_db, mock_model):
+    """A logged response that is valid JSON but not an object has nowhere
+    for --data-ids to put the id fields - it must still be output, not
+    crash the export with a TypeError."""
+    for text in ("[1, 2, 3]", '"just a string"', '{"name": "ok"}'):
+        mock_model.enqueue([text])
+        response = mock_model.prompt("q")
+        response.text()
+        response.log_to_db(logs_db)
+
+    result = CliRunner().invoke(cli, ["logs", "-n", "0", "--data-ids"])
+    assert result.exit_code == 0
+    rows = [json.loads(line) for line in result.output.splitlines()]
+    assert rows[0] == [1, 2, 3]
+    assert rows[1] == "just a string"
+    assert rows[2]["name"] == "ok"
+    assert set(rows[2]) == {"name", "response_id", "conversation_id"}
+    assert rows[2]["response_id"] != rows[2]["conversation_id"]
+
+
 _expected_yaml_re = r"""- id: [a-f0-9]{32}
   summary: \|
     
