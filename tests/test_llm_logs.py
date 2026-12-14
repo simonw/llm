@@ -264,6 +264,18 @@ def test_logs_json(n, log_path):
     assert len(logs) == expected_length
 
 
+@pytest.mark.parametrize("subcommand", ([], ["list"]))
+def test_logs_rejects_negative_count(log_path, subcommand):
+    result = CliRunner().invoke(
+        cli,
+        ["logs", *subcommand, "-p", log_path, "--json", "--count", "-1"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 2
+    assert "Invalid value for '-n' / '--count'" in result.stderr
+    assert result.stdout == ""
+
+
 @pytest.mark.parametrize(
     "args", (["-r"], ["--response"], ["list", "-r"], ["list", "--response"])
 )
