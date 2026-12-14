@@ -90,10 +90,10 @@ You can pass an API key directly using `key="..."`. The `collection.embed_multi(
 
 Add `store=True` to store the text content itself in the database table along with the embedding vector.
 
-To attach additional metadata to an item, pass a JSON-compatible dictionary as the `metadata=` argument:
+To attach additional metadata to an item, pass a JSON-compatible dictionary as the `metadata=` argument. The examples below use new IDs because the collection skips items with the same ID and unchanged content:
 
 ```python
-collection.embed("hound", "my happy hound", metadata={"name": "Hound"}, store=True)
+collection.embed("puppy", "my playful puppy", metadata={"name": "Puppy"}, store=True)
 ```
 This additional metadata will be stored as JSON in the `metadata` column of the embeddings database table.
 
@@ -105,7 +105,7 @@ The `collection.embed_multi()` method can be used to store embeddings for multip
 ```python
 collection.embed_multi(
     [
-        ("hound", "my happy hound"),
+        ("rabbit", "my curious rabbit"),
         ("cat", "my dissatisfied cat"),
     ],
     # Add this to store the strings in the content column:
@@ -117,8 +117,8 @@ To include metadata to be stored with each item, call `embed_multi_with_metadata
 ```python
 collection.embed_multi_with_metadata(
     [
-        ("hound", "my happy hound", {"name": "Hound"}),
-        ("cat", "my dissatisfied cat", {"name": "Cat"}),
+        ("parrot", "my talkative parrot", {"name": "Parrot"}),
+        ("turtle", "my sleepy turtle", {"name": "Turtle"}),
     ],
     # This can also take the store=True argument:
     store=True,
@@ -157,7 +157,7 @@ A collection instance has the following properties and methods:
 There is also a `Collection.exists(db, name)` class method which returns a boolean value and can be used to determine if a collection exists or not in a database:
 
 ```python
-if Collection.exists(db, "entries"):
+if llm.Collection.exists(db, "entries"):
     print("The entries collection exists")
 ```
 
