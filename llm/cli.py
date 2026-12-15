@@ -2184,7 +2184,7 @@ def logs_list(
         previous_conversation = None
         current_system = None
         should_show_conversation = True
-        seen_tool_hashes = set()
+        seen_tool_hashes: set[str] = set()
         for row in rows:
             # annotate_log_rows removes the *_json keys under -t
             options = row.get("options_json")
