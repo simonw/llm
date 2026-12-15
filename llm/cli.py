@@ -2049,8 +2049,8 @@ def logs_list(
             if output is not None:
                 break
     elif response and rows:
-        # Just output the last response
-        output = rows[-1]["response"]
+        # Search results already put the best or newest match first.
+        output = rows[0 if query else -1]["response"]
 
     if output is not None:
         click.echo(output)
