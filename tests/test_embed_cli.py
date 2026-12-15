@@ -128,7 +128,7 @@ def test_embed_store(db_factory, user_path, metadata, metadata_error):
     # Check the contents
     db = db_factory(str(embeddings_db))
     rows = list(db["collections"].rows)
-    assert rows == [{"id": 1, "name": "items", "model": "embed-demo"}]
+    assert rows == [{"id": 1, "name": "items", "model": "embed-demo", "metadata": None}]
     expected_metadata = None
     if metadata and not metadata_error:
         expected_metadata = metadata

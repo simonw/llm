@@ -518,3 +518,37 @@ def test_embed_multi_with_metadata_keeps_completed_batches_on_mismatch(db_factor
         collection.embed_multi_with_metadata(entries, batch_size=2)
     # First batch committed, mismatched second batch did not
     assert collection.count() == 2
+
+
+def test_collection_metadata(db_factory):
+    db = db_factory(memory=True)
+    first = llm.Collection("one", db, model_id="embed-demo")
+    other = llm.Collection("two", db, model_id="embed-demo")
+    first.embed("1", "hello", metadata={"source": "item"})
+    first.metadata = {"label": "Łódź", "tags": ["city"], "version": 1}
+    reopened = llm.Collection("one", db, create=False)
+    assert reopened.metadata == {"label": "Łódź", "tags": ["city"], "version": 1}
+    assert other.metadata is None
+    assert json.loads(next(db["embeddings"].rows)["metadata"]) == {"source": "item"}
+    reopened.metadata = {}
+    assert first.metadata == {}
+    with pytest.raises(TypeError):
+        first.metadata = ["not a dictionary"]
+    with pytest.raises(ValueError):
+        first.metadata = {"invalid": float("nan")}
+    assert first.metadata == {}
+    first.metadata = None
+    assert reopened.metadata is None
+
+
+def test_collection_metadata_migration(db_factory):
+    from llm.embeddings_migrations import embeddings_migrations
+
+    db = db_factory(memory=True)
+    embeddings_migrations.apply(db, stop_before="m007_collection_metadata")
+    db["collections"].insert({"name": "old", "model": "embed-demo"})
+    assert "metadata" not in db["collections"].columns_dict
+    existing = llm.Collection("old", db, create=False)
+    assert existing.metadata is None
+    existing.metadata = {"version": 2}
+    assert llm.Collection("old", db, create=False).metadata == {"version": 2}

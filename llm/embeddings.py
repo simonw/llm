@@ -91,6 +91,19 @@ class Collection:
             else:
                 raise self.DoesNotExist(f"Collection '{name}' does not exist")
 
+    @property
+    def metadata(self) -> dict[str, Any] | None:
+        """Return a snapshot of the collection metadata, or None if unset."""
+        row = cast(Table, self.db["collections"]).get(self.id)
+        return json.loads(row["metadata"]) if row["metadata"] is not None else None
+
+    @metadata.setter
+    def metadata(self, value: dict[str, Any] | None) -> None:
+        if value is not None and not isinstance(value, dict):
+            raise TypeError("Collection metadata must be a dictionary or None")
+        encoded = json.dumps(value, allow_nan=False) if value is not None else None
+        cast(Table, self.db["collections"]).update(self.id, {"metadata": encoded})
+
     def model(self) -> EmbeddingModel:
         "Return the embedding model used by this collection"
         import llm
