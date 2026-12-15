@@ -1526,16 +1526,41 @@ class _BaseResponse:
 
         # Merge in any tool calls registered via add_tool_call() that the
         # plugin didn't also emit as StreamEvents. Dedup by tool_call_id so
-        # plugins using both APIs in tandem don't double-count. They join
-        # the final message - matching the old append-at-end behavior.
+        # plugins using both APIs in tandem don't double-count. A stream
+        # part with no id is that same call when the name and arguments
+        # match: add_tool_call() has already minted an id, and appending it
+        # would restore as a second call. Identical parallel calls stay
+        # separate because each consumes one unmatched part. Unmatched
+        # calls join the final message.
         seen_ids = {
             p.tool_call_id
             for parts in messages_parts
             for p in parts
             if isinstance(p, ToolCallPart) and p.tool_call_id is not None
         }
+        unidentified = [
+            p
+            for parts in messages_parts
+            for p in parts
+            if isinstance(p, ToolCallPart) and p.tool_call_id is None
+        ]
         for tc in self._tool_calls:
             if tc.tool_call_id is not None and tc.tool_call_id in seen_ids:
+                continue
+            matched = next(
+                (
+                    part
+                    for part in unidentified
+                    if part.tool_call_id is None
+                    and part.name == tc.name
+                    and (part.arguments or {}) == (tc.arguments or {})
+                ),
+                None,
+            )
+            if matched is not None:
+                matched.tool_call_id = tc.tool_call_id
+                if tc.tool_call_id is not None:
+                    seen_ids.add(tc.tool_call_id)
                 continue
             messages_parts[-1].append(
                 ToolCallPart(

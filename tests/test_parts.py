@@ -1612,6 +1612,80 @@ class TestAddToolCallWithStreamEvents:
             )
         ]
 
+    def test_stream_events_without_id_keep_the_generated_tool_call(self, mock_model):
+        calls = []
+
+        class IdlessDualApiMock(type(mock_model)):
+            def execute(self, prompt, stream, response, conversation):
+                yield llm.parts.StreamEvent(type="tool_call_name", chunk="lookup")
+                yield llm.parts.StreamEvent(
+                    type="tool_call_args", chunk='{"city":"Lima"}'
+                )
+                response.add_tool_call(
+                    llm.ToolCall(name="lookup", arguments={"city": "Lima"})
+                )
+
+        def lookup(city: str) -> str:
+            calls.append(city)
+            return "Peru"
+
+        m = IdlessDualApiMock()
+        response = m.prompt("Where is Lima?")
+        response.text()
+        live = response.tool_calls()
+        tool_call_parts = [
+            p
+            for p in response.messages()[0].parts
+            if isinstance(p, llm.parts.ToolCallPart)
+        ]
+        assert len(live) == 1
+        assert tool_call_parts == [
+            llm.parts.ToolCallPart(
+                name="lookup",
+                arguments={"city": "Lima"},
+                tool_call_id=live[0].tool_call_id,
+            )
+        ]
+        assert live[0].tool_call_id.startswith("tc_")
+
+        payload = json.loads(json.dumps(response.to_dict()))
+        restored = llm.Response.from_dict(payload, model=m)
+        assert [
+            (c.name, c.arguments, c.tool_call_id) for c in restored.tool_calls()
+        ] == [("lookup", {"city": "Lima"}, live[0].tool_call_id)]
+        restored.execute_tool_calls(tools=[lookup])
+        assert calls == ["Lima"]
+
+    def test_parallel_identical_calls_without_ids_stay_distinct(self, mock_model):
+        class ParallelIdlessMock(type(mock_model)):
+            def execute(self, prompt, stream, response, conversation):
+                for _ in range(2):
+                    yield llm.parts.StreamEvent(type="tool_call_name", chunk="lookup")
+                    yield llm.parts.StreamEvent(
+                        type="tool_call_args", chunk='{"city":"Lima"}'
+                    )
+                    response.add_tool_call(
+                        llm.ToolCall(name="lookup", arguments={"city": "Lima"})
+                    )
+
+        m = ParallelIdlessMock()
+        response = m.prompt("Where is Lima?")
+        response.text()
+        tool_call_parts = [
+            p
+            for p in response.messages()[0].parts
+            if isinstance(p, llm.parts.ToolCallPart)
+        ]
+        assert len(tool_call_parts) == 2
+        assert tool_call_parts[0].name == tool_call_parts[1].name == "lookup"
+        assert (
+            tool_call_parts[0].arguments
+            == tool_call_parts[1].arguments
+            == {"city": "Lima"}
+        )
+        assert tool_call_parts[0].tool_call_id != tool_call_parts[1].tool_call_id
+        assert all(p.tool_call_id.startswith("tc_") for p in tool_call_parts)
+
 
 class TestMessageIndexAssembly:
     def test_message_index_splits_assistant_messages(self, mock_model):
