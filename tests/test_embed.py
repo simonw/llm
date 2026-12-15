@@ -259,8 +259,13 @@ def test_similar_prefixed(collection):
     ]
 
 
-def test_similar_by_id(collection):
-    results = list(collection.similar_by_id("1"))
+@pytest.mark.parametrize("stored_id, query_id", ((1, "1"), (0, 0), ("", "")))
+def test_similar_by_id(db_factory, stored_id, query_id):
+    collection = llm.Collection("test", db_factory(memory=True), model_id="embed-demo")
+    collection.embed(stored_id, "hello world")
+    collection.embed(2, "goodbye world")
+
+    results = collection.similar_by_id(query_id, number=1)
     assert results == [
         Entry(id="2", score=pytest.approx(0.9863939238321437)),
     ]
