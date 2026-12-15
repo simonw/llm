@@ -840,9 +840,11 @@ def prompt(
     def read_prompt():
         nonlocal prompt, schema
 
+        stdin_is_fragment = "-" in fragments or "-" in system_fragments
+
         # Is there extra prompt available on stdin?
         stdin_prompt = None
-        if not sys.stdin.isatty():
+        if not sys.stdin.isatty() and not stdin_is_fragment:
             stdin_prompt = sys.stdin.read()
 
         if stdin_prompt:
@@ -859,6 +861,7 @@ def prompt(
             and not attachment_types
             and not schema
             and not fragments
+            and not system_fragments
         ):
             # Hang waiting for input to stdin (unless --save)
             prompt = sys.stdin.read()

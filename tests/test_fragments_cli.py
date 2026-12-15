@@ -236,3 +236,72 @@ def test_fragment_url_user_agent(mocked_openai_chat, user_path):
     llm_version = version("llm")
     expected_user_agent = f"llm/{llm_version} (https://llm.datasette.io/)"
     assert fragment_request.headers["User-Agent"] == expected_user_agent
+
+
+def test_fragment_stdin(db_factory, user_path):
+    fragment_text = "from setuptools import setup\nsetup(name='demo', version='1.0')\n"
+    result = CliRunner().invoke(
+        cli,
+        ["-m", "echo", "-f", "-", "extract the metadata"],
+        input=fragment_text,
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output) == {
+        "prompt": f"{fragment_text}\nextract the metadata",
+        "system": "",
+        "attachments": [],
+        "stream": True,
+        "previous": [],
+    }
+    db = db_factory(str(user_path / "logs.db"))
+    fragments = list(db["fragments"].rows)
+    assert len(fragments) == 1
+    assert fragments[0]["content"] == fragment_text
+    assert fragments[0]["source"] == "-"
+
+
+def test_fragment_stdin_without_prompt(db_factory, user_path):
+    fragment_text = "Standalone fragment from stdin"
+    result = CliRunner().invoke(
+        cli,
+        ["-m", "echo", "-f", "-"],
+        input=fragment_text,
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output) == {
+        "prompt": fragment_text,
+        "system": "",
+        "attachments": [],
+        "stream": True,
+        "previous": [],
+    }
+    db = db_factory(str(user_path / "logs.db"))
+    fragments = list(db["fragments"].rows)
+    assert len(fragments) == 1
+    assert fragments[0]["content"] == fragment_text
+    assert fragments[0]["source"] == "-"
+
+
+def test_system_fragment_stdin(db_factory, user_path):
+    system_text = "You are a strict JSON validator."
+    result = CliRunner().invoke(
+        cli,
+        ["-m", "echo", "--sf", "-", "hello"],
+        input=system_text,
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output) == {
+        "prompt": "hello",
+        "system": system_text,
+        "attachments": [],
+        "stream": True,
+        "previous": [],
+    }
+    db = db_factory(str(user_path / "logs.db"))
+    fragments = list(db["fragments"].rows)
+    assert len(fragments) == 1
+    assert fragments[0]["content"] == system_text
+    assert fragments[0]["source"] == "-"
