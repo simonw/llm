@@ -1204,6 +1204,7 @@ class _BaseResponse:
         self._auto_last_message_index: int = 0
         self._done = False
         self._tool_calls: list[ToolCall] = []
+        self._calls_with_generated_ids: list[ToolCall] = []
         self.response_json: dict[str, Any] | None = None
         self.conversation = conversation
         self.attachments: list[Attachment] = []
@@ -1431,6 +1432,7 @@ class _BaseResponse:
             groups[pi].append(event)
 
         built: list[tuple[int, Any]] = []
+        unmatched = self._calls_with_generated_ids.copy()
         for pi in order:
             evs = groups[pi]
             fam_first = self._event_family(evs[0].type)
@@ -1480,6 +1482,14 @@ class _BaseResponse:
                     (e.tool_call_id for e in evs if e.tool_call_id), None
                 )
                 server_executed = any(e.server_executed for e in evs)
+                # When the provider omits IDs, reuse the ID from add_tool_call()
+                # so the merge below sees the same call. Match each only once,
+                # since parallel calls can have identical names and arguments.
+                if tool_call_id is None and not server_executed:
+                    for i, call in enumerate(unmatched):
+                        if call.name == tool_name and call.arguments == arguments:
+                            tool_call_id = unmatched.pop(i).tool_call_id
+                            break
                 built.append(
                     (
                         mi,
@@ -1565,7 +1575,10 @@ class _BaseResponse:
         return [parts for parts in messages_parts if parts]
 
     def add_tool_call(self, tool_call: ToolCall):
-        self._tool_calls.append(_ensure_tool_call_id(tool_call))
+        registered = _ensure_tool_call_id(tool_call)
+        if tool_call.tool_call_id is None:
+            self._calls_with_generated_ids.append(registered)
+        self._tool_calls.append(registered)
 
     def set_usage(
         self,
@@ -2777,6 +2790,7 @@ class AsyncResponse(_BaseResponse):
         response._prompt_json = self._prompt_json
         response.response_json = self.response_json
         response._tool_calls = list(self._tool_calls)
+        response._calls_with_generated_ids = self._calls_with_generated_ids.copy()
         # Without these the sync response falls back to assembling a bare
         # TextPart from _chunks, so reasoning, redacted markers and every
         # part's provider_metadata are lost. The CLI converts before
