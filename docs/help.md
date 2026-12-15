@@ -384,6 +384,7 @@ Options:
   --data-ids                  Attach corresponding IDs to JSON objects
   -t, --truncate              Truncate long strings in output
   -s, --short                 Shorter YAML output with truncated prompts
+  --chat-display              Group Markdown output by conversation
   -u, --usage                 Include token usage
   -r, --response              Just output the last response
   -x, --extract               Extract first fenced code block

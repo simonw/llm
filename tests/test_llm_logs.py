@@ -1720,3 +1720,41 @@ def test_schemas_list_boolean_property(schema_log_path, db_factory, allowed):
         json.loads(db["schemas"].get(SINGLE_ID)["content"])["properties"]["value"]
         is allowed
     )
+
+
+def test_logs_chat_display(log_path, db_factory):
+    db = db_factory(log_path)
+    for i, cid in enumerate(("one", "two", "one")):
+        db["responses"].insert(
+            {
+                "id": str(monotonic_ulid()).lower(),
+                "system": "shared instructions",
+                "prompt": f"question {i}",
+                "response": f"answer {i}",
+                "model": f"demo-{i}",
+                "datetime_utc": f"2030-01-01T10:00:0{i}.000000",
+                "conversation_id": cid,
+            }
+        )
+    result = CliRunner().invoke(cli, ["logs", "--chat-display", "-n", "3"])
+    assert result.exit_code == 0, result.output
+    assert result.output.count("# Conversation:") == 2
+    assert result.output.count("## System") == 2
+    first, second = result.output.split("# Conversation: two")
+    assert first.startswith("# Conversation: one\n")
+    assert first.index("question 0") < first.index("question 2")
+    assert "question 1" in second
+    for i in range(3):
+        assert (
+            f"## Prompt (2030-01-01T10:00:0{i}, Model: **demo-{i}**)" in result.output
+        )
+        assert f"answer {i}" in result.output
+
+
+@pytest.mark.parametrize(
+    "flag", ["--json", "--short", "--response", "--extract", "--data"]
+)
+def test_chat_display_requires_markdown(log_path, flag):
+    result = CliRunner().invoke(cli, ["logs", "--chat-display", flag])
+    assert result.exit_code == 2
+    assert "--chat-display requires Markdown output" in result.output
