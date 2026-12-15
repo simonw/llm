@@ -79,6 +79,18 @@ collection = llm.Collection("entries", db, model=embedding_model)
 ```
 If the collection already exists in the database you can omit the `model` or `model_id` argument - the model ID will be read from the `collections` table.
 
+Assign a JSON-compatible dictionary to `collection.metadata` to describe the
+whole collection independently of its individual embeddings:
+
+```python
+collection.metadata = {"description": "Blog entries", "version": 1}
+print(collection.metadata)
+```
+
+Reading this property returns a snapshot. Assign a new dictionary to persist
+changes. An empty dictionary is preserved. Assign `None` to clear the metadata,
+which is also the default for existing collections.
+
 To embed a single string and store it in the collection, use the `embed()` method:
 
 ```python

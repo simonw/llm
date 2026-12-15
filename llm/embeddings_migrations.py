@@ -103,3 +103,8 @@ def m006_add_content_type(db):
             "content_type",
         )
     )
+
+
+@embeddings_migrations()
+def m007_collection_metadata(db):
+    db["collections"].add_column("metadata", str)
