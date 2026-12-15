@@ -2596,9 +2596,13 @@ def templates():
 
 
 @templates.command(name="list")
-def templates_list():
+@click.option(
+    "json_", "--json", is_flag=True, help="Output template definitions as JSON"
+)
+def templates_list(json_):
     "List available prompt templates"
     path = template_dir()
+    definitions = {}
     pairs = []
     for file in path.glob("*.yaml"):
         name = file.stem
@@ -2606,6 +2610,11 @@ def templates_list():
             template = load_template(name)
         except LoadTemplateError:
             # Skip invalid templates
+            continue
+        if json_:
+            definitions[name] = template.model_dump(
+                mode="json", exclude_none=True, exclude={"name"}
+            )
             continue
         text = []
         if template.system:
@@ -2615,6 +2624,11 @@ def templates_list():
         else:
             text = [template.prompt if template.prompt else ""]
         pairs.append((name, "".join(text).replace("\n", " ")))
+    if json_:
+        click.echo(
+            json.dumps(dict(sorted(definitions.items())), indent=4, ensure_ascii=False)
+        )
+        return
     try:
         max_name_len = max(len(p[0]) for p in pairs)
     except ValueError:

@@ -645,3 +645,29 @@ def test_templates_edit_invalid_yaml(templates_path, monkeypatch):
     result = runner.invoke(cli, ["templates", "edit", "broken"])
     assert result.exit_code == 1
     assert result.output.startswith("Error: Invalid YAML: ")
+
+
+@pytest.mark.parametrize("args", [["templates", "list"], ["templates"]])
+def test_templates_json(templates_path, args):
+    runner = CliRunner()
+    result = runner.invoke(cli, [*args, "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {}
+
+    definition = {
+        "prompt": "Łódź\n" + "test " * 60,
+        "model": "demo",
+        "tools": ["lookup"],
+        "options": {"temperature": 0},
+        "schema_object": {"type": "object"},
+        "extract": False,
+    }
+    (templates_path / "summary.yaml").write_text(yaml.safe_dump(definition), "utf-8")
+    (templates_path / "another.yaml").write_text("hello", "utf-8")
+    (templates_path / "invalid.yaml").write_text("system2: invalid", "utf-8")
+    result = runner.invoke(cli, [*args, "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert list(data) == ["another", "summary"]
+    assert data["another"] == {"prompt": "hello"}
+    assert data["summary"] == definition

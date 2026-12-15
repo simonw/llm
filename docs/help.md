@@ -547,6 +547,7 @@ Usage: llm templates list [OPTIONS]
   List available prompt templates
 
 Options:
+  --json      Output template definitions as JSON
   -h, --help  Show this message and exit.
 ```
 
