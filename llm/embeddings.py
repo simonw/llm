@@ -238,14 +238,16 @@ class Collection:
         iterator = iter(entries)
         collection_id = self.id
         while True:
-            batch = [
-                (id, self._materialize(value), metadata)
+            batch = {
+                id: (id, self._materialize(value), metadata)
                 for id, value, metadata in islice(iterator, batch_size)
-            ]
+            }
             if not batch:
                 break
-            # Calculate hashes first
-            items_and_hashes = [(item, self.content_hash(item[1])) for item in batch]
+            # Use the last occurrence of each ID before checking for unchanged content.
+            items_and_hashes = [
+                (item, self.content_hash(item[1])) for item in batch.values()
+            ]
             # Skip only IDs whose own content is unchanged.
             existing_items = {
                 (row["id"], row["content_hash"])
