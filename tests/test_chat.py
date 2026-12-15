@@ -275,6 +275,22 @@ def test_chat_system(mock_model, logs_db):
     ]
 
 
+def test_chat_option_keeps_stored_default_options_for_other_keys(user_path):
+    # -o used to replace the stored defaults instead of adding to them
+    options_path = user_path / "model_options.json"
+    options_path.write_text(json.dumps({"echo": {"thinking": True}}), "utf-8")
+
+    result = CliRunner().invoke(
+        llm.cli.cli,
+        ["chat", "-m", "echo", "-o", "example_bool", "true"],
+        input="hi\nquit\n",
+    )
+    assert result.exit_code == 0
+    assert '"example_bool": true' in result.output
+    # The echo model shows reasoning only when the stored thinking=true applies
+    assert "First I consider the prompt" in result.output
+
+
 @pytest.mark.xfail(sys.platform == "win32", reason="Expected to fail on Windows")
 def test_chat_options(mock_model, logs_db, user_path):
     options_path = user_path / "model_options.json"
