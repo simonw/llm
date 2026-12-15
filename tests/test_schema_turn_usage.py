@@ -1,6 +1,7 @@
 import json
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from llm.cli import cli
@@ -63,3 +64,15 @@ def test_schema_usage_combines_legacy_rows_without_double_counting(
             "times_used": 3,
         }
     ]
+
+
+def test_schema_listing_multiline_property_name(db_factory, mock_model, tmp_path):
+    path = tmp_path / "logs.db"
+    store = LogStore(db_factory(path))
+    schema = {"type": "object", "properties": {"Total\n(USD)": {"type": "integer"}}}
+    mock_model.enqueue([json.dumps({"Total\n(USD)": 20})])
+    store.log(mock_model.prompt("Extract total", schema=schema))
+
+    result = CliRunner().invoke(cli, ["schemas", "list", "-d", str(path)])
+    assert result.exit_code == 0, result.output
+    assert yaml.safe_load(result.output)[0]["summary"] == "{Total\n(USD)}\n"

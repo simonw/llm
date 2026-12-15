@@ -2766,10 +2766,9 @@ def schemas_list(path, database, queries, full, json_, nl):
                 )
             )
         else:
+            summary = schema_summary(json.loads(row["content"]))
             click.echo(
-                "  summary: |\n    {}".format(
-                    schema_summary(json.loads(row["content"]))
-                )
+                "  summary: |\n    {}".format("\n    ".join(summary.splitlines()))
             )
         click.echo(
             "  usage: |\n    {} time{}, most recently {}".format(
