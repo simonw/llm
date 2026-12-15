@@ -1847,6 +1847,9 @@ def logs_json_for_response_ids(db, ids):
 @click.option(
     "-s", "--short", is_flag=True, help="Shorter YAML output with truncated prompts"
 )
+@click.option(
+    "--chat-display", is_flag=True, help="Group Markdown output by conversation"
+)
 @click.option("-u", "--usage", is_flag=True, help="Include token usage")
 @click.option("-r", "--response", is_flag=True, help="Just output the last response")
 @click.option("-x", "--extract", is_flag=True, help="Extract first fenced code block")
@@ -1903,6 +1906,7 @@ def logs_list(
     data_ids,
     truncate,
     short,
+    chat_display,
     usage,
     response,
     extract,
@@ -1928,6 +1932,21 @@ def logs_list(
     schema = resolve_schema_input(db, schema_input, load_template)
     if schema_multi:
         schema = multi_schema(schema)
+
+    if chat_display and any(
+        (
+            short,
+            json_output,
+            response,
+            extract,
+            extract_last,
+            data,
+            data_array,
+            data_key,
+            data_ids,
+        )
+    ):
+        raise click.UsageError("--chat-display requires Markdown output")
 
     if short and (json_output or response):
         invalid = " or ".join(
@@ -2153,9 +2172,19 @@ def logs_list(
                 content = "\n".join(bits)
             click.echo(f"\n### {title}\n\n{content}")
 
+        if chat_display:
+            # Group after filtering and limiting. Keep first-match order for search results.
+            conversations: dict[str, list] = {}
+            for row in rows:
+                conversations.setdefault(
+                    row["conversation_id"] or row["id"], []
+                ).append(row)
+            rows = [row for turns in conversations.values() for row in turns]
+
+        previous_conversation = None
         current_system = None
         should_show_conversation = True
-        seen_tool_hashes = set()
+        seen_tool_hashes: set[str] = set()
         for row in rows:
             # annotate_log_rows removes the *_json keys under -t
             options = row.get("options_json")
@@ -2220,36 +2249,30 @@ def logs_list(
                 click.echo(yaml.dump([obj], sort_keys=False).strip())
                 continue
             # Not short, output Markdown
-            click.echo(
-                "# {}{}\n{}".format(
-                    row["datetime_utc"].split(".")[0],
-                    (
-                        "    conversation: {} id: {}".format(
-                            row["conversation_id"], row["id"]
-                        )
-                        if should_show_conversation
-                        else ""
-                    ),
-                    (
-                        (
-                            "\nModel: **{}**{}\n".format(
-                                row["model"],
-                                (
-                                    " (resolved: **{}**)".format(row["resolved_model"])
-                                    if row["resolved_model"]
-                                    else ""
-                                ),
-                            )
-                        )
-                        if should_show_conversation
-                        else ""
-                    ),
+            timestamp = row["datetime_utc"].split(".")[0]
+            model_label = "**{}**".format(row["model"])
+            if row["resolved_model"]:
+                model_label += " (resolved: **{}**)".format(row["resolved_model"])
+            prompt_heading = "## Prompt"
+            if chat_display:
+                cid = row["conversation_id"] or row["id"]
+                if cid != previous_conversation:
+                    click.echo(f"# Conversation: {cid}\n")
+                    previous_conversation = cid
+                    current_system = None
+                    seen_tool_hashes.clear()
+                prompt_heading += f" ({timestamp}, Model: {model_label})"
+            elif should_show_conversation:
+                click.echo(
+                    "# {}    conversation: {} id: {}\n\nModel: {}\n".format(
+                        timestamp, row["conversation_id"], row["id"], model_label
+                    )
                 )
-            )
-            # In conversation log mode only show it for the first one
-            if conversation_id:
-                should_show_conversation = False
-            click.echo("## Prompt\n\n{}".format(row["prompt"] or "-- none --"))
+                if conversation_id:
+                    should_show_conversation = False
+            else:
+                click.echo(f"# {timestamp}\n")
+            click.echo("{}\n\n{}".format(prompt_heading, row["prompt"] or "-- none --"))
             _display_fragments(row["prompt_fragments"], "Prompt fragments")
             if options:
                 options_text = "\n".join(

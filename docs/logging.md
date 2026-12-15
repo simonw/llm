@@ -114,6 +114,19 @@ Example output:
 
 (logging-short)=
 
+### Grouping turns by conversation
+
+Use `--chat-display` to print one Markdown heading per conversation, with
+the timestamp and model next to each prompt:
+
+```bash
+llm logs --chat-display -n 20
+```
+
+The limit still counts responses. Grouping happens after filtering, so the
+output only includes matching turns. Conversations appear in order of their
+first match and turns retain their original result order.
+
 ### -s/--short mode
 
 Use `-s/--short` to see a shortened YAML log with truncated prompts and no responses:
