@@ -4027,7 +4027,7 @@ def collections():
 @collections.command(name="path")
 def collections_path():
     "Output the path to the embeddings database"
-    click.echo(user_dir() / "embeddings.db")
+    click.echo(os.environ.get("LLM_EMBEDDINGS_DB") or user_dir() / "embeddings.db")
 
 
 @collections.command(name="list")
