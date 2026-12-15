@@ -9,13 +9,13 @@ import re
 import readline
 import shutil
 import sqlite3
+import subprocess
 import sys
 import textwrap
 import warnings
 from collections.abc import Iterable
 from dataclasses import asdict
 from importlib.metadata import version
-from runpy import run_module
 from typing import Any, cast
 
 import click
@@ -3313,6 +3313,39 @@ def display_truncated(text):
         return text
 
 
+def _is_llm_requirement(spec):
+    # "llm", "LLM[extra]", "llm==0.36" and "llm @ https://..." all name llm
+    # itself; pip normalizes the name, so compare the bare project name.
+    name = re.split(r"[\[<>=!~;@ ]", spec.strip(), maxsplit=1)[0]
+    return name.strip().lower() == "llm"
+
+
+def _run_pip_subprocess(args, changes_llm=False):
+    # pip does not support being run inside the interpreter that imports it:
+    # it mutates global interpreter state and is not thread-safe, which
+    # corrupts the running LLM process (including any loaded plugins).
+    # Run pip in a child process instead. Fixes #1811
+    completed = subprocess.run(
+        [sys.executable, "-m", "pip", *args],
+        check=False,
+    )
+    if completed.returncode != 0 and changes_llm:
+        # Even in a child process, Windows refuses to replace a file this
+        # process still has mapped (WinError 5 on a loaded .pyd), so a
+        # self-upgrade can still fail. Point at the command that runs without
+        # llm loaded, which is the only way to finish the change.
+        click.echo(
+            "pip exited with code {} while changing llm itself. On Windows pip "
+            "cannot replace files that the running llm process has loaded; if "
+            "that is what happened, run the same command from a shell that is "
+            "not using llm:\n\n    python -m pip {}".format(
+                completed.returncode, " ".join(args)
+            ),
+            err=True,
+        )
+    sys.exit(completed.returncode)
+
+
 @cli.command()
 @click.argument("packages", nargs=-1, required=False)
 @click.option(
@@ -3340,7 +3373,7 @@ def display_truncated(text):
 )
 def install(packages, upgrade, editable, force_reinstall, no_cache_dir, pre):
     """Install packages from PyPI into the same environment as LLM"""
-    args = ["pip", "install"]
+    args = ["install"]
     if upgrade:
         args += ["--upgrade"]
     if editable:
@@ -3352,8 +3385,7 @@ def install(packages, upgrade, editable, force_reinstall, no_cache_dir, pre):
     if pre:
         args += ["--pre"]
     args += list(packages)
-    sys.argv = args
-    run_module("pip", run_name="__main__")
+    _run_pip_subprocess(args, changes_llm=any(_is_llm_requirement(p) for p in packages))
 
 
 @cli.command()
@@ -3361,8 +3393,8 @@ def install(packages, upgrade, editable, force_reinstall, no_cache_dir, pre):
 @click.option("-y", "--yes", is_flag=True, help="Don't ask for confirmation")
 def uninstall(packages, yes):
     """Uninstall Python packages from the LLM environment"""
-    sys.argv = ["pip", "uninstall"] + list(packages) + (["-y"] if yes else [])
-    run_module("pip", run_name="__main__")
+    args = ["uninstall"] + list(packages) + (["-y"] if yes else [])
+    _run_pip_subprocess(args, changes_llm=any(_is_llm_requirement(p) for p in packages))
 
 
 @cli.command()
