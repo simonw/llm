@@ -1612,6 +1612,30 @@ class TestAddToolCallWithStreamEvents:
             )
         ]
 
+    @pytest.mark.parametrize("count", [1, 2])
+    def test_idless_tool_calls_roundtrip_once_per_call(self, mock_model, count):
+        # Even identical parallel calls should each keep their own generated ID.
+        model = _tool_round_mock(
+            mock_model, [[("search", {"q": "weather"}, None)] * count]
+        )
+        response = model.prompt("hi")
+        calls = response.tool_calls()
+        assert len({call.tool_call_id for call in calls}) == count
+        restored = llm.Response.from_dict(response.to_dict(), model=model)
+        assert restored.tool_calls() == calls
+
+    @pytest.mark.asyncio
+    async def test_idless_tool_call_survives_sync_conversion(self, async_mock_model):
+        model = _tool_round_mock(async_mock_model, [[("search", {}, None)]])
+        response = model.prompt("hi")
+        sync_response = await response.to_sync_response()
+        (call,) = sync_response.tool_calls()
+        assert sync_response.messages()[0].parts == [
+            llm.parts.ToolCallPart(
+                name="search", arguments={}, tool_call_id=call.tool_call_id
+            )
+        ]
+
 
 class TestMessageIndexAssembly:
     def test_message_index_splits_assistant_messages(self, mock_model):
