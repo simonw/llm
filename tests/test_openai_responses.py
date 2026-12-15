@@ -421,6 +421,70 @@ def _responses_sse(event_type, data):
     return f"event: {event_type}\ndata: {json.dumps(data)}\n\n".encode()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_", (False, True))
+@pytest.mark.parametrize("stream", (False, True))
+async def test_responses_tool_call_arguments_that_are_not_an_object(
+    httpx2_mock, async_, stream
+):
+    item = {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": "get_weather",
+        "arguments": "[]",
+        "status": "completed",
+    }
+    response_json = _text_response_json()
+    response_json["output"] = [item]
+    response_kwargs = {"json": response_json}
+    if stream:
+        response_kwargs = {
+            "headers": {"Content-Type": "text/event-stream"},
+            "stream": IteratorStream(
+                [
+                    _responses_sse(
+                        "response.output_item.added",
+                        {
+                            "output_index": 0,
+                            "item": {**item, "arguments": "", "status": "in_progress"},
+                        },
+                    ),
+                    _responses_sse(
+                        "response.function_call_arguments.delta",
+                        {"output_index": 0, "item_id": "fc_1", "delta": "[]"},
+                    ),
+                    _responses_sse(
+                        "response.output_item.done", {"output_index": 0, "item": item}
+                    ),
+                    _responses_sse("response.completed", {"response": response_json}),
+                ]
+            ),
+        }
+    httpx2_mock.add_response(
+        method="POST", url="https://api.openai.com/v1/responses", **response_kwargs
+    )
+
+    if async_:
+        model = llm.get_async_model("gpt-5.6-luna")
+        response = model.prompt("weather?", key=API_KEY, stream=stream)
+        tool_calls = await response.tool_calls()
+        messages = await response.messages()
+    else:
+        model = llm.get_model("gpt-5.6-luna")
+        response = model.prompt("weather?", key=API_KEY, stream=stream)
+        tool_calls = response.tool_calls()
+        messages = response.messages()
+
+    arguments = {"_raw": "[]"}
+    assert tool_calls == [llm.ToolCall("get_weather", arguments, "call_1")]
+    assert messages[0].parts == [
+        llm.parts.ToolCallPart(
+            name="get_weather", arguments=arguments, tool_call_id="call_1"
+        )
+    ]
+
+
 def _code_interpreter_stream():
     yield _responses_sse(
         "response.output_item.added",

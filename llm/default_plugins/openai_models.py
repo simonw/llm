@@ -28,7 +28,7 @@ from llm import (
     Response,
     hookimpl,
 )
-from llm.models import _partition_tools
+from llm.models import _parse_tool_call_arguments, _partition_tools
 from llm.parts import StreamEvent
 from llm.utils import (
     dicts_to_table_string,
@@ -1688,21 +1688,6 @@ def _streamed_tool_call_index(tool_calls, tool_call):
     return max(tool_calls)
 
 
-def _tool_call_arguments(arguments):
-    """Parse the JSON arguments of a Chat Completions tool call.
-
-    Models sometimes return arguments that are not valid JSON. Keep them
-    as {"_raw": ...}, as the Responses API path does, instead of
-    crashing the whole response.
-    """
-    if not arguments:
-        return {}
-    try:
-        return json.loads(arguments)
-    except json.JSONDecodeError:
-        return {"_raw": arguments}
-
-
 class Chat(_Shared, KeyModel):
     needs_key = "openai"
     key_env_var = "OPENAI_API_KEY"
@@ -1778,7 +1763,9 @@ class Chat(_Shared, KeyModel):
                         llm.ToolCall(
                             tool_call_id=value.id,
                             name=value.function.name,
-                            arguments=_tool_call_arguments(value.function.arguments),
+                            arguments=_parse_tool_call_arguments(
+                                value.function.arguments
+                            ),
                         )
                     )
         else:
@@ -1796,7 +1783,9 @@ class Chat(_Shared, KeyModel):
                     llm.ToolCall(
                         tool_call_id=tool_call.id,
                         name=tool_call.function.name,
-                        arguments=_tool_call_arguments(tool_call.function.arguments),
+                        arguments=_parse_tool_call_arguments(
+                            tool_call.function.arguments
+                        ),
                     )
                 )
                 yield StreamEvent(
@@ -1894,7 +1883,9 @@ class AsyncChat(_Shared, AsyncKeyModel):
                         llm.ToolCall(
                             tool_call_id=value.id,
                             name=value.function.name,
-                            arguments=_tool_call_arguments(value.function.arguments),
+                            arguments=_parse_tool_call_arguments(
+                                value.function.arguments
+                            ),
                         )
                     )
             response.response_json = remove_dict_none_values(combine_chunks(chunks))
@@ -1913,7 +1904,9 @@ class AsyncChat(_Shared, AsyncKeyModel):
                     llm.ToolCall(
                         tool_call_id=tool_call.id,
                         name=tool_call.function.name,
-                        arguments=_tool_call_arguments(tool_call.function.arguments),
+                        arguments=_parse_tool_call_arguments(
+                            tool_call.function.arguments
+                        ),
                     )
                 )
                 yield StreamEvent(
@@ -2706,15 +2699,11 @@ class _SharedResponses(_Shared):
                 event.message_index = message_index
                 events.append(event)
             elif item.type == "function_call":
-                try:
-                    args = json.loads(item.arguments) if item.arguments else {}
-                except json.JSONDecodeError:
-                    args = {"_raw": item.arguments}
                 response.add_tool_call(
                     llm.ToolCall(
                         tool_call_id=item.call_id,
                         name=item.name,
-                        arguments=args,
+                        arguments=_parse_tool_call_arguments(item.arguments),
                     )
                 )
                 events.append(
@@ -2941,15 +2930,11 @@ class Responses(_SharedResponses, KeyModel):
                             reasoning_done_events[item_id] = reasoning_event
                         yield reasoning_event
                     elif item.type == "function_call":
-                        try:
-                            args = json.loads(item.arguments) if item.arguments else {}
-                        except json.JSONDecodeError:
-                            args = {"_raw": item.arguments}
                         response.add_tool_call(
                             llm.ToolCall(
                                 tool_call_id=item.call_id,
                                 name=item.name,
-                                arguments=args,
+                                arguments=_parse_tool_call_arguments(item.arguments),
                             )
                         )
                     else:
@@ -3192,15 +3177,11 @@ class AsyncResponses(_SharedResponses, AsyncKeyModel):
                             reasoning_done_events[item_id] = reasoning_event
                         yield reasoning_event
                     elif item.type == "function_call":
-                        try:
-                            args = json.loads(item.arguments) if item.arguments else {}
-                        except json.JSONDecodeError:
-                            args = {"_raw": item.arguments}
                         response.add_tool_call(
                             llm.ToolCall(
                                 tool_call_id=item.call_id,
                                 name=item.name,
-                                arguments=args,
+                                arguments=_parse_tool_call_arguments(item.arguments),
                             )
                         )
                     else:

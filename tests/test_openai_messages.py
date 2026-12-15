@@ -616,11 +616,10 @@ class TestNonStreamingExecuteYieldsStreamEvents:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("async_", (False, True))
 @pytest.mark.parametrize("stream", (False, True))
-async def test_tool_call_with_invalid_json_arguments(httpx2_mock, async_, stream):
-    # Models sometimes return tool call arguments that are not valid JSON.
-    # Keep them as {"_raw": ...} like the Responses API path does, instead
-    # of raising JSONDecodeError.
-    bad_arguments = '{"city": "Paris"'
+@pytest.mark.parametrize("bad_arguments", ('{"city": "Paris"', "[]", "null"))
+async def test_tool_call_arguments_that_are_not_an_object(
+    httpx2_mock, async_, stream, bad_arguments
+):
     if stream:
         httpx2_mock.add_response(
             method="POST",
@@ -686,6 +685,7 @@ async def test_tool_call_with_invalid_json_arguments(httpx2_mock, async_, stream
         )
         await response.text()
         tool_calls = await response.tool_calls()
+        messages = await response.messages()
     else:
         model = llm.get_model("gpt-4o-mini")
         response = model.prompt(
@@ -693,8 +693,16 @@ async def test_tool_call_with_invalid_json_arguments(httpx2_mock, async_, stream
         )
         response.text()
         tool_calls = response.tool_calls()
+        messages = response.messages()
     assert [(tc.tool_call_id, tc.name, tc.arguments) for tc in tool_calls] == [
         ("call_1", "get_weather", {"_raw": bad_arguments})
+    ]
+    assert messages[0].parts == [
+        llm.parts.ToolCallPart(
+            tool_call_id="call_1",
+            name="get_weather",
+            arguments={"_raw": bad_arguments},
+        )
     ]
 
 
