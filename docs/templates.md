@@ -107,6 +107,17 @@ cmd        : system: reply with macos terminal commands only, no extra informati
 glados     : system: You are GlaDOS prompt: Summarize this:
 ```
 
+Use `llm templates list --json` for a JSON object keyed by template name.
+Each value contains the full definition, including multiline text, model options,
+schemas and tools. Absent fields are omitted. For example, to find templates
+that pin a model:
+
+```bash
+llm templates list --json | jq 'to_entries[] | select(.value.model) | .key'
+```
+
+The output can include private prompt text and function source. Review it before sharing.
+
 (prompt-templates-yaml)=
 
 ## Templates as YAML files
