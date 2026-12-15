@@ -316,6 +316,15 @@ def test_embed_multi_key_option(db_factory, embed_key_demo, tmpdir):
     assert embed_key_demo.key is None
 
 
+@pytest.mark.parametrize("override", (None, "", "custom vectors.db"))
+def test_collections_path(user_path, override):
+    result = CliRunner().invoke(
+        cli, ["collections", "path"], env={"LLM_EMBEDDINGS_DB": override}
+    )
+    assert result.exit_code == 0
+    assert result.output == f"{override or user_path / 'embeddings.db'}\n"
+
+
 def test_collection_delete_errors(db_factory, user_path):
     db = db_factory(str(user_path / "embeddings.db"))
     collection = Collection("items", db, model_id="embed-demo")
