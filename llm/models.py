@@ -1879,6 +1879,9 @@ class Response(_BaseResponse):
             chain.append(Message(role="user", parts=[TextPart(text=prompt)]))
         if messages:
             chain.extend(messages)
+        # Keep the key this response was started with. A key passed to
+        # reply() itself still wins.
+        kwargs.setdefault("key", self._key)
         follow_up = self.model.prompt(messages=chain, options=options, **kwargs)
         # Keep the originating response's tool lifecycle hooks available
         # if this follow-up also requests local tool calls.
@@ -2276,6 +2279,9 @@ class AsyncResponse(_BaseResponse):
             chain.append(Message(role="user", parts=[TextPart(text=prompt)]))
         if messages:
             chain.extend(messages)
+        # Keep the key this response was started with. A key passed to
+        # reply() itself still wins.
+        kwargs.setdefault("key", self._key)
         follow_up = self.model.prompt(messages=chain, options=options, **kwargs)
         # Keep the originating response's tool lifecycle hooks available
         # if this follow-up also requests local tool calls.

@@ -5,6 +5,7 @@ import sys
 import pytest
 from click.testing import CliRunner
 
+import llm
 from llm.cli import cli
 
 
@@ -124,3 +125,47 @@ def test_uses_correct_key(mocked_openai_chat, monkeypatch, tmpdir):
     )
     assert result4.exit_code == 0
     assert_key("custom-key")
+
+
+class KeyedModel(llm.KeyModel):
+    model_id = "keyed"
+    needs_key = "keyed"
+
+    def execute(self, prompt, stream, response, conversation, key):
+        yield f"key: {key}"
+
+
+class AsyncKeyedModel(llm.AsyncKeyModel):
+    model_id = "keyed"
+    needs_key = "keyed"
+
+    async def execute(self, prompt, stream, response, conversation, key):
+        yield f"key: {key}"
+
+
+def test_reply_reuses_the_prompt_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_USER_PATH", str(tmp_path))
+    (tmp_path / "keys.json").write_text(
+        json.dumps({"keyed": "stored-default-key"}), encoding="utf-8"
+    )
+    model = KeyedModel()
+    first = model.prompt("hello", key="explicit-key")
+    assert first.text() == "key: explicit-key"
+    assert first.reply("again").text() == "key: explicit-key"
+    assert first.reply("again", key="override-key").text() == "key: override-key"
+    stored = model.prompt("hello")
+    assert stored.text() == "key: stored-default-key"
+    assert stored.reply("again").text() == "key: stored-default-key"
+
+
+@pytest.mark.asyncio
+async def test_async_reply_reuses_the_prompt_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_USER_PATH", str(tmp_path))
+    (tmp_path / "keys.json").write_text("{}", encoding="utf-8")
+    model = AsyncKeyedModel()
+    first = model.prompt("hello", key="explicit-key")
+    assert await first.text() == "key: explicit-key"
+    again = await first.reply("again")
+    assert await again.text() == "key: explicit-key"
+    overridden = await first.reply("again", key="override-key")
+    assert await overridden.text() == "key: override-key"
