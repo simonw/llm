@@ -3503,7 +3503,7 @@ def embed(
     # Resolve input text, binary data or a typed attachment
     if resolved_attachments:
         content = resolved_attachments[0]
-    elif not content:
+    elif content is None:
         if not input or input == "-":
             # Read from stdin
             input_source = sys.stdin.buffer if binary else sys.stdin
@@ -3928,7 +3928,7 @@ def similar(
         # Resolve input text, binary data or a typed attachment
         if resolved_attachments:
             content = resolved_attachments[0]
-        elif not content:
+        elif content is None:
             if not input or input == "-":
                 # Read from stdin
                 input_source = sys.stdin.buffer if binary else sys.stdin

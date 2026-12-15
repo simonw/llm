@@ -94,6 +94,21 @@ def test_embed_errors(args, expected_error):
     assert expected_error in result.output
 
 
+@pytest.mark.parametrize("source", ("stdin", "file"))
+def test_embed_rejects_empty_content_without_falling_back(tmp_path, source):
+    args = ["embed", "-m", "embed-demo", "-c", ""]
+    input = None
+    if source == "stdin":
+        input = "fallback text"
+    else:
+        path = tmp_path / "content.txt"
+        path.write_text("fallback text", encoding="utf-8")
+        args.extend(["-i", str(path)])
+    result = CliRunner().invoke(cli, args, input=input, catch_exceptions=False)
+    assert result.exit_code == 1
+    assert result.output == "Error: No content provided\n"
+
+
 @pytest.mark.parametrize(
     "metadata,metadata_error",
     (
@@ -400,6 +415,24 @@ def test_similar_by_content_cli(tmpdir, user_path_with_embeddings, scenario):
         "content": "goodbye world",
         "metadata": None,
     }
+
+
+@pytest.mark.parametrize("source", ("stdin", "file"))
+def test_similar_rejects_empty_content_without_falling_back(
+    tmp_path, source, user_path_with_embeddings
+):
+    args = ["similar", "demo", "-c", ""]
+    input = None
+    if source == "stdin":
+        args.extend(["-i", "-"])
+        input = "fallback text"
+    else:
+        path = tmp_path / "content.txt"
+        path.write_text("fallback text", encoding="utf-8")
+        args.extend(["-i", str(path)])
+    result = CliRunner().invoke(cli, args, input=input, catch_exceptions=False)
+    assert result.exit_code == 1
+    assert result.output == "Error: No content provided\n"
 
 
 @pytest.mark.parametrize(
