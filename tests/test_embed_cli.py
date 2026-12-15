@@ -752,6 +752,35 @@ def test_embed_multi_sql(db_factory, tmpdir, use_other_db, prefix, prepend):
     ]
 
 
+@pytest.mark.parametrize(
+    "suffix", (";", "; -- end of statement; still a comment", " -- end of query")
+)
+def test_embed_multi_sql_with_trailing_semicolon_or_comment(
+    db_factory, tmp_path, suffix
+):
+    db_path = str(tmp_path / "embeddings.db")
+    query = "select '1' as id, 'text; with a semicolon' as content" + suffix
+    result = CliRunner().invoke(
+        cli,
+        [
+            "embed-multi",
+            "stuff",
+            "-d",
+            db_path,
+            "--sql",
+            query,
+            "-m",
+            "embed-demo",
+            "--store",
+        ],
+    )
+    assert result.exit_code == 0, result.exception
+    db = db_factory(db_path)
+    assert list(db.query("select id, content from embeddings")) == [
+        {"id": "1", "content": "text; with a semicolon"}
+    ]
+
+
 def test_embed_multi_batch_size(db_factory, embed_demo, tmpdir):
     db_path = str(tmpdir / "data.db")
     runner = CliRunner()
