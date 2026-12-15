@@ -8,6 +8,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from llm import Fragment, hookimpl, plugins
 from llm.cli import cli
 from llm.migrations import migrate
 
@@ -68,6 +69,45 @@ def test_fragments_set_show_remove(user_path, tmp_path, monkeypatch):
 
     # And --aliases list should be empty
     assert runner.invoke(cli, ["fragments", "list", "--aliases"]).output == ""
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_fragments_set_does_not_replace_alias_with_partial_loader_result(
+    count, user_path, tmp_path
+):
+    runner = CliRunner()
+    source = tmp_path / "original.txt"
+    source.write_text("Original fragment", encoding="utf-8")
+    result = runner.invoke(cli, ["fragments", "set", "docs", str(source)])
+    assert result.exit_code == 0
+
+    class TestLoader:
+        @hookimpl
+        def register_fragment_loaders(self, register):
+            register(
+                "from-test-loader",
+                lambda argument: [
+                    Fragment(f"{argument} {index}") for index in range(count)
+                ],
+            )
+
+    plugin = TestLoader()
+    plugins.pm.register(plugin)
+    try:
+        result = runner.invoke(
+            cli, ["fragments", "set", "docs", "from-test-loader:guide"]
+        )
+    finally:
+        plugins.pm.unregister(plugin)
+
+    assert result.exit_code == 1
+    assert (
+        result.output
+        == f"Error: A fragment alias requires one fragment, but the input produced {count}.\n"
+    )
+    result = runner.invoke(cli, ["fragments", "show", "docs"])
+    assert result.exit_code == 0
+    assert result.output == "Original fragment\n"
 
 
 def test_fragments_list(db_factory, user_path):
