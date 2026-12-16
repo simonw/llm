@@ -1670,17 +1670,24 @@ def _streamed_tool_call_index(tool_calls, tool_call):
     """Key for one streamed tool-call delta.
 
     OpenAI sends an integer index. Some compatible endpoints omit it and
-    repeat id and name on every argument fragment. An id already seen
-    continues that call; a new id, or a name with no id, starts one;
-    anything else continues the most recent call.
+    repeat id and name on every argument fragment, or reuse index=0 for
+    distinct parallel tool calls with different ids. An id already seen
+    continues that call; a new id that collides with an existing index
+    starts a new slot; when index is omitted, a new id or a name with no
+    id starts a new call and anything else continues the most recent call.
     """
-    idx = tool_call.index
-    if idx is not None:
-        return idx
     if tool_call.id:
         for existing_idx, existing in tool_calls.items():
             if existing.id == tool_call.id:
                 return existing_idx
+    idx = tool_call.index
+    if idx is not None:
+        existing = tool_calls.get(idx)
+        if existing is None or not (
+            tool_call.id and existing.id and existing.id != tool_call.id
+        ):
+            return idx
+        return max(tool_calls) + 1
     if not tool_calls:
         return 0
     if tool_call.id or tool_call.function.name:
