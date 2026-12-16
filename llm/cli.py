@@ -178,7 +178,13 @@ def _run_chat(
     end_token = "!end"
 
     while True:
-        prompt = click.prompt("", prompt_suffix="> " if not in_multi else "")
+        if in_multi:
+            prompt = click.prompt("", prompt_suffix="", default="", show_default=False)
+            if prompt == "":
+                accumulated.append("")
+                continue
+        else:
+            prompt = click.prompt("", prompt_suffix="> ")
         fragments = []
         attachments = []
         if argument_fragments:
