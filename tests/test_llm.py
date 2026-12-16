@@ -15,6 +15,7 @@ from pydantic import BaseModel
 import llm
 from llm.cli import cli
 from llm.models import Usage
+from llm.plugins import pm
 
 
 def test_version():
@@ -559,6 +560,58 @@ def test_llm_models_async(user_path):
     result = runner.invoke(cli, ["models", "--async"], catch_exceptions=False)
     assert result.exit_code == 0
     assert "AsyncMockModel (async): mock" in result.output
+
+
+@pytest.mark.parametrize(
+    "flag, capability",
+    [("--schemas", "supports_schema"), ("--tools", "supports_tools")],
+)
+@pytest.mark.parametrize("async_", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("json_", [False, True], ids=["text", "json"])
+def test_llm_models_filter_by_capability(flag, capability, async_, json_):
+    class CapabilityModel(llm.Model):
+        def execute(self, prompt, stream, response, conversation):
+            raise NotImplementedError
+
+    class AsyncCapabilityModel(llm.AsyncModel):
+        async def execute(self, prompt, stream, response, conversation):
+            raise NotImplementedError
+
+    class CapabilityPlugin:
+        @llm.hookimpl
+        def register_models(self, register):
+            for model_id, sync_supports in (
+                ("capability-filter-sync", True),
+                ("capability-filter-async", False),
+            ):
+                model = CapabilityModel()
+                async_model = AsyncCapabilityModel()
+                model.model_id = async_model.model_id = model_id
+                setattr(model, capability, sync_supports)
+                setattr(async_model, capability, not sync_supports)
+                register(model, async_model=async_model)
+
+    plugin = CapabilityPlugin()
+    pm.register(plugin)
+    try:
+        args = ["models", "-q", "capability-filter", flag]
+        if async_:
+            args.append("--async")
+        if json_:
+            args.append("--json")
+        result = CliRunner().invoke(cli, args, catch_exceptions=False)
+
+        assert result.exit_code == 0
+        expected_id = "capability-filter-async" if async_ else "capability-filter-sync"
+        if json_:
+            models = json.loads(result.output)
+            assert [model["model_id"] for model in models] == [expected_id]
+            assert models[0][capability] is True
+        else:
+            label = "AsyncCapabilityModel (async)" if async_ else "CapabilityModel"
+            assert result.output.splitlines() == [f"{label}: {expected_id}"]
+    finally:
+        pm.unregister(plugin)
 
 
 def test_llm_models_json_includes_server_side_tools():
