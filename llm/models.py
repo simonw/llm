@@ -851,13 +851,17 @@ class _BaseConversation:
             # append that response's structured output.
             chain.extend(last.prompt.messages)
             chain.extend(last._messages_now())
-        else:
-            # Start with the system prompt as the first message so adapters
-            # that build from prompt.messages see it. On later turns it
-            # is already carried forward in last.prompt.messages.
-            system_text = _combine_system(system, system_fragments)
-            if system_text:
-                chain.append(Message(role="system", parts=[TextPart(text=system_text)]))
+
+        # The system prompt is the first message, so adapters that build
+        # from prompt.messages see it. Later turns carry it forward in the
+        # history above, unless this turn supplies a new one.
+        system_text = _combine_system(system, system_fragments)
+        if system_text:
+            system_message = Message(role="system", parts=[TextPart(text=system_text)])
+            if chain and chain[0].role == "system":
+                chain[0] = system_message
+            else:
+                chain.insert(0, system_message)
 
         return _append_turn_input(chain, prompt, fragments, attachments, tool_results)
 

@@ -2444,6 +2444,59 @@ class TestChainMessagesKwarg:
         assert r1.prompt.messages == [llm.user("explicit")]
 
 
+# system= on a later conversation turn replaces the earlier one
+
+
+class TestSystemOnLaterTurns:
+    @pytest.mark.parametrize("method", ("prompt", "chain"))
+    @pytest.mark.parametrize(
+        "first,second,expected",
+        (
+            ("be brief", "be expansive", "be expansive"),
+            (None, "be expansive", "be expansive"),
+            ("be brief", "be brief", "be brief"),
+            ("be brief", None, "be brief"),
+        ),
+    )
+    def test_sync(self, mock_model, method, first, second, expected):
+        mock_model.enqueue(["1"])
+        mock_model.enqueue(["2"])
+        conv = mock_model.conversation()
+        getattr(conv, method)("one", system=first).text()
+        getattr(conv, method)("two", system=second).text()
+        assert conv.responses[-1].prompt.messages == [
+            llm.system(expected),
+            llm.user("one"),
+            llm.assistant("1"),
+            llm.user("two"),
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method", ("prompt", "chain"))
+    async def test_async(self, async_mock_model, method):
+        async_mock_model.enqueue(["1"])
+        async_mock_model.enqueue(["2"])
+        conv = async_mock_model.conversation()
+        await getattr(conv, method)("one", system="be brief").text()
+        await getattr(conv, method)("two", system="be expansive").text()
+        assert conv.responses[-1].prompt.messages == [
+            llm.system("be expansive"),
+            llm.user("one"),
+            llm.assistant("1"),
+            llm.user("two"),
+        ]
+
+    def test_system_fragments(self, mock_model):
+        mock_model.enqueue(["1"])
+        mock_model.enqueue(["2"])
+        conv = mock_model.conversation()
+        conv.prompt("one", system="be brief").text()
+        conv.prompt("two", system_fragments=["be expansive"]).text()
+        assert conv.responses[-1].prompt.messages[0] == llm.system("be expansive")
+        # The first turn's own record is unchanged
+        assert conv.responses[0].prompt.messages[0] == llm.system("be brief")
+
+
 # system= alongside messages= is not dropped
 
 

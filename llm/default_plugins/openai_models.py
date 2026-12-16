@@ -829,16 +829,20 @@ def register_commands(cli):
             if force_chat:
                 conversation = model.conversation()
 
+                first_turn = True
+
                 def transform_chat_prompt(chat_prompt):
                     nonlocal system
                     if template_obj:
-                        chat_prompt, system = _apply_template(
+                        chat_prompt, template_system = _apply_template(
                             template_obj, chat_prompt, params, system
                         )
+                        if first_turn:
+                            system = template_system
                     return chat_prompt
 
                 def execute_chat_prompt(chat_prompt, _fragments, turn_attachments):
-                    nonlocal system
+                    nonlocal system, first_turn
                     prompt_method = (
                         conversation.chain if tool_kwargs else conversation.prompt
                     )
@@ -849,7 +853,9 @@ def register_commands(cli):
                         **prompt_kwargs,
                         **tool_kwargs,
                     )
+                    # System prompt only sent for the first message
                     system = None
+                    first_turn = False
                     return response
 
                 _run_chat(

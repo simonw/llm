@@ -444,6 +444,8 @@ This will re-send the prompts and responses for the previous conversation as par
 
 `--continue` will automatically use the same model as the conversation that you are continuing, even if you omit the `-m/--model` option.
 
+The conversation keeps its system prompt. Pass `-s/--system` along with `-c` to replace it from that prompt onwards.
+
 To continue a conversation that is not the most recent one, use the `--cid/--conversation <id>` option:
 ```bash
 llm 'More names' --cid 01h53zma5txeby33t1kbe3xk8q
