@@ -2958,6 +2958,10 @@ class _BaseChainResponse:
         self.stream = stream
         self._key = key
         self._responses: list[Any] = []
+        # Set once the chain has run to completion, so that iterating it again
+        # replays the recorded responses instead of making the model calls
+        # and running the tools a second time
+        self._complete = False
         self.conversation = conversation
         self.chain_limit = chain_limit
         self.before_call = before_call
@@ -3020,6 +3024,9 @@ class ChainResponse(_BaseChainResponse):
     after_call: AfterCallSync | None = None
 
     def responses(self) -> Iterator[Response]:
+        if self._complete:
+            yield from self._responses
+            return
         prompt = self.prompt
         count = 0
         initial_response = Response(
@@ -3113,6 +3120,7 @@ class ChainResponse(_BaseChainResponse):
             else:
                 current_response = None
                 break
+        self._complete = True
 
     def __iter__(self) -> Iterator[str]:
         # Rounds of a chain are separate model responses; joined with
@@ -3170,6 +3178,10 @@ class AsyncChainResponse(_BaseChainResponse):
     after_call: AfterCallAsync | None = None
 
     async def responses(self) -> AsyncIterator[AsyncResponse]:
+        if self._complete:
+            for response in self._responses:
+                yield response
+            return
         prompt = self.prompt
         count = 0
         initial_response = AsyncResponse(
@@ -3255,6 +3267,7 @@ class AsyncChainResponse(_BaseChainResponse):
             else:
                 current_response = None
                 break
+        self._complete = True
 
     async def __aiter__(self) -> AsyncIterator[str]:
         # Round-boundary separator - same reasoning as the sync chain.

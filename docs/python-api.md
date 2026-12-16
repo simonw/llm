@@ -167,6 +167,8 @@ for response in chain.responses():
         print(chunk, end="", flush=True)
 ```
 
+Once a chain has run to completion, calling `chain.text()` or `chain.responses()` again returns the recorded responses without calling the model or running any tools a second time.
+
 (python-api-tools-debug-hooks)=
 
 #### Tool debugging hooks
