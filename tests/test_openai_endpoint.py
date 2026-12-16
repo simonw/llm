@@ -1135,3 +1135,40 @@ def test_endpoint_interactive_chat_preserves_history(
         {"role": "assistant", "content": "First answer"},
         {"role": "user", "content": "Question: Second question"},
     ]
+
+
+def test_endpoint_chat_template_system_does_not_override_option(
+    httpx2_mock, user_path, templates_path
+):
+    base_url = "https://chat.example.test/v1"
+    _add_chat_response(httpx2_mock, base_url, "First answer")
+    _add_chat_response(httpx2_mock, base_url, "Second answer")
+    (templates_path / "french.yaml").write_text("system: Speak in French\n", "utf-8")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "openai",
+            "endpoint",
+            base_url,
+            "-m",
+            "test-model",
+            "--chat",
+            "--no-stream",
+            "--system",
+            "Speak in German",
+            "--template",
+            "french",
+        ],
+        input="one\ntwo\nquit\n",
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    last_body = json.loads(httpx2_mock.get_requests()[-1].content)
+    assert last_body["messages"] == [
+        {"role": "system", "content": "Speak in German"},
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": "First answer"},
+        {"role": "user", "content": "two"},
+    ]

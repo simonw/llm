@@ -1381,14 +1381,20 @@ def chat(
     except FragmentNotFound as ex:
         raise click.ClickException(str(ex))
 
+    first_turn = True
+
     def transform_chat_prompt(prompt):
         nonlocal system
         if template_obj:
-            prompt, system = _apply_template(template_obj, prompt, params, system)
+            prompt, template_system = _apply_template(
+                template_obj, prompt, params, system
+            )
+            if first_turn:
+                system = template_system
         return prompt
 
     def execute_chat_prompt(prompt, fragments, attachments):
-        nonlocal system, argument_system_fragments
+        nonlocal system, argument_system_fragments, first_turn
         response = conversation.chain(
             prompt,
             fragments=fragments,
@@ -1402,6 +1408,7 @@ def chat(
 
         # System prompt and system fragments only sent for the first message
         system = None
+        first_turn = False
         argument_system_fragments = []
         return response
 
