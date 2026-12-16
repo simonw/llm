@@ -44,6 +44,25 @@ def _text_response_json(model="gpt-5.6-luna", text="ok"):
     }
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [0, 1024])
+async def test_responses_cached_input(httpx2_mock, cached):
+    data = _text_response_json()
+    data["usage"].update(
+        input_tokens=1536,
+        input_tokens_details={"cached_tokens": cached},
+        total_tokens=1537,
+    )
+    httpx2_mock.add_response(
+        method="POST", url="https://api.openai.com/v1/responses", json=data
+    )
+    model = llm.get_async_model("gpt-5.6-luna")
+    response = model.prompt("Hi", key="test", stream=False)
+    usage = await response.usage()
+    assert usage.cached_input == cached
+    assert usage.input == 1536
+
+
 @pytest.mark.parametrize(
     ("tool", "expected"),
     (

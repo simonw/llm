@@ -608,6 +608,10 @@ Usage(input=5,
                                             'tokenCount': 2}],
                'promptTokensDetails': [{'modality': 'TEXT', 'tokenCount': 5}]})
 ```
+For OpenAI Chat Completions and Responses, `response.usage().cached_input` returns the number of input tokens read from the cache. This is part of `usage.input`, not an additional chargeable token count. For example, 1,536 input tokens with 1,024 cached means 512 uncached input tokens.
+
+The property returns `None` if no cached count was recorded. Chat Completions drops zero counts from the stored details, so a cache miss there can also return `None`.
+
 ```{eval-rst}
 .. autoclass:: llm.Usage
 ```
