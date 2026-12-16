@@ -763,6 +763,50 @@ def test_functions_tool_locals():
     assert result.exit_code == 0
 
 
+FUNCTIONS_WITH_IMPORTS = """
+from collections import Counter
+from datetime import date
+from pathlib import Path
+from typing import Literal, Optional
+
+def shout(text: str, times: Optional[int] = None) -> str:
+    "Uppercase text"
+    return text.upper()
+"""
+
+
+def test_functions_ignores_imported_classes_and_typing_constructs():
+    # Optional/Literal crashed in get_type_hints() and date had no signature;
+    # Path and Counter were silently offered to the model as tools
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.cli,
+        ["tools", "list", "--json", "--functions", FUNCTIONS_WITH_IMPORTS],
+    )
+    assert result.exit_code == 0, result.output
+    names = {tool["name"] for tool in json.loads(result.output)["tools"]}
+    assert "shout" in names
+    assert not names & {"Counter", "date", "Path", "Literal", "Optional"}
+
+
+def test_functions_with_imports_can_be_called():
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.cli,
+        [
+            "-m",
+            "echo",
+            "--functions",
+            FUNCTIONS_WITH_IMPORTS,
+            json.dumps(
+                {"tool_calls": [{"name": "shout", "arguments": {"text": "hello"}}]}
+            ),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "HELLO" in result.output
+
+
 def test_default_tool_llm_time():
     runner = CliRunner()
     result = runner.invoke(
