@@ -159,7 +159,7 @@ Output:
 Tool call: multiply({'x': 34234, 'y': 213345})
 Approve tool call? [y/N]:
 ```
-The `--functions` option can be passed more than once, and can also point to the filename of a `.py` file containing one or more functions.
+The `--functions` option can be passed more than once, and can also point to the filename of a `.py` file containing one or more functions. Every function that does not start with an underscore becomes a tool. Imported classes such as `Path`, and typing helpers such as `Optional`, are ignored.
 
 If you have any tools that have been made available via plugins you can add them to the prompt using `--tool/-T` option. For example, using [llm-tools-simpleeval](https://github.com/simonw/llm-tools-simpleeval) like this:
 
