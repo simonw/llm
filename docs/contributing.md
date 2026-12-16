@@ -62,5 +62,5 @@ To release a new version:
 2. Update the version number in `pyproject.toml`
 3. Run `just cog` to update `docs/fragments.md` with the new version number.
 4. [Create a GitHub release](https://github.com/simonw/llm/releases/new) for the new version.
-5. Wait for the package to push to PyPI and then...
-6. Run the [regenerate.yaml](https://github.com/simonw/homebrew-llm/actions/workflows/regenerate.yaml) workflow to update the Homebrew tap to the latest version.
+5. Wait for the package to push to PyPI.
+6. No Homebrew step is needed: the [llm formula](https://formulae.brew.sh/formula/llm) lives in [homebrew-core](https://github.com/Homebrew/homebrew-core/blob/main/Formula/l/llm.rb) and is bumped to the new PyPI release automatically by Homebrew's [autobump](https://docs.brew.sh/Autobump) job.
