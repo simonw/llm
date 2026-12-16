@@ -69,6 +69,17 @@ class Usage:
     output: int | None = None
     details: dict[str, Any] | None = None
 
+    @property
+    def cached_input(self) -> int | None:
+        """Input tokens read from cache, if recorded in the usage details."""
+        for key in ("input_tokens_details", "prompt_tokens_details"):
+            details = (self.details or {}).get(key)
+            if isinstance(details, dict):
+                cached = details.get("cached_tokens")
+                if type(cached) is int and cached >= 0:
+                    return cached
+        return None
+
 
 @dataclass
 class Attachment:

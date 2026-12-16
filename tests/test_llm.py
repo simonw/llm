@@ -696,6 +696,47 @@ def test_mock_model(mock_model):
     assert response2.usage() == Usage(input=2, output=1, details=None)
 
 
+@pytest.mark.parametrize(
+    "details, expected",
+    [
+        (None, None),
+        ({"input_tokens_details": {"cached_tokens": 0}}, 0),
+        ({"input_tokens_details": {"cached_tokens": 12, "cache_write_tokens": 5}}, 12),
+        ({"prompt_tokens_details": {"cached_tokens": 16}}, 16),
+        ({"output_tokens_details": {"cached_tokens": 8}}, None),
+        ({"input_tokens_details": None}, None),
+        ({"input_tokens_details": {"cached_tokens": True}}, None),
+        ({"prompt_tokens_details": {"cached_tokens": -1}}, None),
+    ],
+)
+def test_usage_cached_input(details, expected):
+    usage = Usage(input=24, output=7, details=details)
+    assert usage.cached_input == expected
+    assert usage.input == 24
+
+
+def test_cached_input_round_trip(httpx2_mock):
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/chat/completions",
+        json={
+            "model": "gpt-4o-mini",
+            "choices": [{"message": {"content": "Hello"}}],
+            "usage": {
+                "prompt_tokens": 1536,
+                "completion_tokens": 1,
+                "total_tokens": 1537,
+                "prompt_tokens_details": {"cached_tokens": 1024},
+            },
+        },
+    )
+    response = llm.get_model("gpt-4o-mini").prompt("Hi", key="test", stream=False)
+    assert response.usage().cached_input == 1024
+    restored = llm.Response.from_dict(response.to_dict())
+    assert restored.usage().cached_input == 1024
+    assert restored.usage().input == 1536
+
+
 class Dog(BaseModel):
     name: str
     age: int
