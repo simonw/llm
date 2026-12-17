@@ -33,6 +33,34 @@ from llm.plugins import pm
             None,
             None,
         ),
+        ("${one} and ${two}", None, None, {"one": 1, "two": 2}, "1 and 2", None, None),
+        (
+            "${one} and ${two}",
+            None,
+            None,
+            {},
+            None,
+            None,
+            "Missing variables: one, two",
+        ),
+        (
+            "$$one and ${two}",
+            None,
+            None,
+            {"two": 2},
+            "$one and 2",
+            None,
+            None,
+        ),
+        (
+            "${one}two",
+            None,
+            None,
+            {},
+            None,
+            None,
+            "Missing variables: one",
+        ),
     ),
 )
 def test_template_evaluate(
@@ -47,6 +75,15 @@ def test_template_evaluate(
         prompt, system = t.evaluate("input", params)
         assert prompt == expected_prompt
         assert system == expected_system
+
+
+def test_template_vars_includes_braced_variables():
+    t = Template(
+        name="t",
+        prompt="Hello ${world} and $name and $$cash",
+        system="System ${system}",
+    )
+    assert t.vars() == {"world", "name", "system"}
 
 
 def test_templates_list_no_templates_found():
