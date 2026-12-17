@@ -615,6 +615,38 @@ class TestNonStreamingExecuteYieldsStreamEvents:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("async_", (False, True))
+async def test_stream_with_null_final_delta(httpx2_mock, async_):
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/chat/completions",
+        stream=IteratorStream(
+            [
+                _sse({"role": "assistant", "content": "Hello"}),
+                _sse(
+                    None,
+                    finish_reason="stop",
+                    usage={
+                        "prompt_tokens": 2,
+                        "completion_tokens": 1,
+                        "total_tokens": 3,
+                    },
+                ),
+                b"data: [DONE]\n\n",
+            ]
+        ),
+        headers={"Content-Type": "text/event-stream"},
+    )
+    get_model = llm.get_async_model if async_ else llm.get_model
+    response = get_model("gpt-4o-mini").prompt("hi", key=API_KEY, stream=True)
+    text = await response.text() if async_ else response.text()
+    assert text == "Hello"
+    assert response.response_json["content"] == text
+    assert response.response_json["finish_reason"] == "stop"
+    assert response.output_tokens == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_", (False, True))
 @pytest.mark.parametrize("stream", (False, True))
 async def test_tool_call_with_invalid_json_arguments(httpx2_mock, async_, stream):
     # Models sometimes return tool call arguments that are not valid JSON.
