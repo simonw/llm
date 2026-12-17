@@ -184,6 +184,7 @@ def test_responses_web_search_request_and_result_capture(httpx2_mock):
         {
             "type": "image_result",
             "image_url": "https://example.com/image.jpg",
+            "image_width": 640,
             "source_website_url": "https://example.com/report",
             "thumbnail_url": "https://example.com/thumb.jpg",
             "caption": "An example image",
@@ -202,7 +203,7 @@ def test_responses_web_search_request_and_result_capture(httpx2_mock):
                 "queries": ["OpenAI news"],
                 "sources": sources,
             },
-            "results": results,
+            "results": [dict(results[0], thumbnail_width=None)],
         },
     )
     httpx2_mock.add_response(
