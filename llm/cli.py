@@ -3157,14 +3157,16 @@ def fragments_list(queries, aliases, json_):
     for param_count, q in enumerate(queries, start=1):
         p = f"p{param_count}"
         params[p] = q
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        params[f"{p}_like"] = f"%{escaped}%"
         where_bits.append(f"""
             (fragments.hash = :{p} or exists (
                 select 1 from fragment_aliases as matching_aliases
                 where matching_aliases.fragment_id = fragments.id
                 and matching_aliases.alias = :{p}
             )
-            or fragments.source like '%' || :{p} || '%'
-            or fragments.content like '%' || :{p} || '%')
+            or fragments.source like :{p}_like escape '\\'
+            or fragments.content like :{p}_like escape '\\')
         """)
     where = "\n      and\n  ".join(where_bits)
     if where:
