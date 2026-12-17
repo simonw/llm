@@ -2,6 +2,7 @@ import datetime
 import json
 import pathlib
 import re
+import sqlite3
 import sys
 import textwrap
 import time
@@ -262,6 +263,30 @@ def test_logs_json(n, log_path):
         else:
             expected_length = n
     assert len(logs) == expected_length
+
+
+def test_logs_all_above_sqlite_variable_limit(log_path, db_factory, monkeypatch):
+    db = db_factory(log_path)
+    ids = [row["id"] for row in db.query("select id from responses order by id")]
+    db["attachments"].insert({"id": "photo", "type": "image/png", "path": "photo.png"})
+    db["prompt_attachments"].insert({"response_id": ids[-1], "attachment_id": "photo"})
+
+    # Make the 100 legacy responses exceed the connection's variable limit.
+    connect = sqlite3.connect
+
+    def limited_connect(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 32)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", limited_connect)
+    result = CliRunner().invoke(
+        cli, ["logs", "-n", "0", "--json"], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    logs = json.loads(result.output)
+    assert [row["id"] for row in logs] == ids
+    assert logs[-1]["attachments"][0]["path"] == "photo.png"
 
 
 @pytest.mark.parametrize(
