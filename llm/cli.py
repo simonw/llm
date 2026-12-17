@@ -2894,16 +2894,29 @@ def tools_list(tool_defs, json_, model_id, python_tools) -> None:
         return methods
 
     toolbox_specs: dict[int, str] = {}
-    tools: dict[str, Tool | Toolbox | ServerSideTool | type[Toolbox]] = {}
+    tools: dict[str, Tool | Toolbox | type[Toolbox]] = {}
     if tool_defs:
-        gathered = _gather_tools(tool_defs, python_tools)
+        tool_defs = [spec.strip() for spec in tool_defs]
+        # A bare server-side tool name can be inspected without constructor args.
+        selected = {tool["name"] for tool in server_side_tools}.intersection(tool_defs)
+        tool_defs = [spec for spec in tool_defs if spec not in selected]
+        try:
+            gathered = _gather_tools(tool_defs, python_tools, model=model)
+        except (TypeError, ValueError) as ex:
+            raise click.ClickException(str(ex))
         # _gather_tools returns --functions tools first, then one per spec
         specs = [None] * (len(gathered) - len(tool_defs)) + list(tool_defs)
         for spec, gathered_tool in zip(specs, gathered):
+            if isinstance(gathered_tool, ServerSideTool):
+                selected.add(type(gathered_tool).__name__)
+                continue
             name = gathered_tool.name or gathered_tool.__class__.__name__
             tools[name] = gathered_tool
             if spec is not None and isinstance(gathered_tool, Toolbox):
                 toolbox_specs[id(gathered_tool)] = spec
+        server_side_tools = [
+            tool for tool in server_side_tools if tool["name"] in selected
+        ]
     else:
         tools.update(get_tools())
         if python_tools:

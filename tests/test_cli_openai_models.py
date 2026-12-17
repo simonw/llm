@@ -500,6 +500,48 @@ def test_tools_list_for_model_includes_server_side_tools():
     )
 
 
+@pytest.mark.parametrize("name", ["WebSearch", " WebSearch "])
+def test_tools_list_selects_server_side_tool_by_name(name):
+    result = CliRunner().invoke(cli, ["tools", "-m", "gpt-5.6-luna", name])
+
+    assert result.exit_code == 0
+    assert "WebSearch(allowed_domains:" in result.output
+    assert "CodeInterpreter(" not in result.output
+    assert "llm_version(" not in result.output
+
+
+def test_tools_list_selects_local_and_configured_server_side_tools():
+    result = CliRunner().invoke(
+        cli,
+        [
+            "tools",
+            "list",
+            "-m",
+            "gpt-5.6-luna",
+            "llm_version",
+            'CodeInterpreter(memory_limit="4g")',
+            "--json",
+        ],
+    )
+
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert [tool["name"] for tool in data["tools"]] == ["llm_version"]
+    assert data["toolboxes"] == []
+    assert [tool["name"] for tool in data["server_side_tools"]] == ["CodeInterpreter"]
+
+
+def test_tools_list_rejects_invalid_server_side_tool_arguments():
+    result = CliRunner().invoke(
+        cli,
+        ["tools", "-m", "gpt-5.6-luna", 'CodeInterpreter(memory_limit="2g")'],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 1
+    assert "Error: memory_limit must be one of" in result.output
+
+
 def test_tools_list_for_model_with_no_server_side_tools():
     runner = CliRunner()
     result = runner.invoke(cli, ["tools", "-m", "4o-mini"])
