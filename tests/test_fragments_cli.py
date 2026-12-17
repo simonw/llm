@@ -140,6 +140,9 @@ def test_fragments_list(db_factory, user_path):
         (["primary", "unrelated"], []),
         (["missing"], []),
         (["shared.txt"], [("hash1", {"primary", "secondary"})]),
+        (["shared_txt"], []),
+        (["%"], [("hash2", {"unrelated"})]),
+        ([r"C:\DIFFERENT"], [("hash2", {"unrelated"})]),
         (["hash1"], [("hash1", {"primary", "secondary"})]),
         (["Unaliased"], [("hash3", set())]),
     ],
@@ -161,9 +164,9 @@ def test_fragments_list_queries_keep_all_aliases(
                 },
                 {
                     "id": 2,
-                    "content": "Different document",
+                    "content": "Different document (50%)",
                     "datetime_utc": "2023-10-02T00:00:00Z",
-                    "source": "different.txt",
+                    "source": r"C:\different.txt",
                     "hash": "hash2",
                 },
                 {
