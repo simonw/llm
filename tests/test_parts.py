@@ -1460,6 +1460,92 @@ class TestSqliteRehydrateMessages:
             )
         ]
 
+    def test_from_row_restores_usage(self, db_factory, mock_model, tmp_path):
+        from llm.migrations import migrate
+
+        db = db_factory(str(tmp_path / "logs.db"))
+        migrate(db)
+        db["responses"].insert(
+            {
+                "id": "01aaaaaaaaaaaaaaaaaaaaaaab",
+                "model": "mock",
+                "prompt": "hello",
+                "system": None,
+                "prompt_json": None,
+                "options_json": "{}",
+                "response": "answer",
+                "response_json": None,
+                "conversation_id": None,
+                "duration_ms": 1,
+                "datetime_utc": "2025-01-01T00:00:00",
+                "schema_id": None,
+                "input_tokens": 123,
+                "output_tokens": 45,
+                "token_details": '{"reasoning_tokens": 12}',
+            },
+            alter=True,
+        )
+
+        row = next(db["responses"].rows)
+        rehydrated = llm.Response.from_row(db, row)
+        assert rehydrated.usage() == llm.Usage(
+            input=123, output=45, details={"reasoning_tokens": 12}
+        )
+
+    def test_from_row_restores_zero_and_empty_usage(
+        self, db_factory, mock_model, tmp_path
+    ):
+        from llm.migrations import migrate
+
+        db = db_factory(str(tmp_path / "logs.db"))
+        migrate(db)
+        db["responses"].insert_all(
+            [
+                {
+                    "id": "01aaaaaaaaaaaaaaaaaaaaaaac",
+                    "model": "mock",
+                    "prompt": "zero",
+                    "system": None,
+                    "prompt_json": None,
+                    "options_json": "{}",
+                    "response": "ok",
+                    "response_json": None,
+                    "conversation_id": None,
+                    "duration_ms": 1,
+                    "datetime_utc": "2025-01-01T00:00:00",
+                    "schema_id": None,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "token_details": "",
+                },
+                {
+                    "id": "01aaaaaaaaaaaaaaaaaaaaaaad",
+                    "model": "mock",
+                    "prompt": "none",
+                    "system": None,
+                    "prompt_json": None,
+                    "options_json": "{}",
+                    "response": "ok",
+                    "response_json": None,
+                    "conversation_id": None,
+                    "duration_ms": 1,
+                    "datetime_utc": "2025-01-01T00:00:00",
+                    "schema_id": None,
+                    "input_tokens": None,
+                    "output_tokens": None,
+                    "token_details": None,
+                },
+            ],
+            alter=True,
+        )
+
+        rows = {row["id"]: row for row in db["responses"].rows}
+        zero_resp = llm.Response.from_row(db, rows["01aaaaaaaaaaaaaaaaaaaaaaac"])
+        assert zero_resp.usage() == llm.Usage(input=0, output=0, details=None)
+
+        none_resp = llm.Response.from_row(db, rows["01aaaaaaaaaaaaaaaaaaaaaaad"])
+        assert none_resp.usage() == llm.Usage(input=None, output=None, details=None)
+
     def test_llm_dash_c_chain_preserves_prior_assistant_turn(
         self, db_factory, mock_model, tmp_path
     ):
