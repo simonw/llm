@@ -2598,7 +2598,9 @@ class _SharedResponses(_Shared):
             )
             results = getattr(item, "results", None) or []
             results = [
-                result.model_dump() if hasattr(result, "model_dump") else result
+                remove_dict_none_values(
+                    result.model_dump() if hasattr(result, "model_dump") else result
+                )
                 for result in results
             ]
             events.append(
