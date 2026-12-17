@@ -1659,6 +1659,13 @@ class _BaseResponse:
         response.response_json = json.loads(row["response_json"] or "null")
         response._done = True
         response._chunks = [row["response"]]
+        response.input_tokens = row.get("input_tokens")
+        response.output_tokens = row.get("output_tokens")
+        token_details = row.get("token_details")
+        if isinstance(token_details, str):
+            response.token_details = json.loads(token_details) if token_details else None
+        else:
+            response.token_details = token_details
         # Attachments
         response.attachments = [
             Attachment.from_row(attachment_row)
