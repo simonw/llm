@@ -82,9 +82,12 @@ You can also {ref}`install a plugin <installing-plugins>` to access models that 
 # Install the plugin
 llm install llm-ollama
 
-# Download and run a prompt against the Orca Mini 7B model
+# Download Llama 3.2 with Ollama
 ollama pull llama3.2:latest
-llm -m llama3.2:latest 'What is the capital of France?'
+
+# llm-ollama prefixes model IDs with ollama/
+llm models -q ollama/
+llm -m ollama/llama3.2:latest 'What is the capital of France?'
 ```
 To start {ref}`an interactive chat <usage-chat>` with a model, use `llm chat`:
 ```bash
