@@ -64,6 +64,62 @@ def test_openai_options_min_max():
 
 
 @pytest.mark.parametrize(
+    "value,expected",
+    (
+        (None, None),
+        ('{"1712": -100, "892": 100}', {1712: -100, 892: 100}),
+        ({1712: 50}, {1712: 50}),
+        ("{}", {}),
+    ),
+)
+def test_openai_logit_bias_valid(value, expected):
+    from llm.default_plugins.openai_models import SharedOptions
+
+    opts = SharedOptions(logit_bias=value)
+    assert opts.logit_bias == expected
+
+
+@pytest.mark.parametrize(
+    "value,match",
+    (
+        ("{bad", "Invalid JSON in logit_bias string"),
+        ("[]", "logit_bias must be a JSON object or dictionary"),
+        ("123", "logit_bias must be a JSON object or dictionary"),
+        ('"hello"', "logit_bias must be a JSON object or dictionary"),
+        ("null", "logit_bias must be a JSON object or dictionary"),
+        ("true", "logit_bias must be a JSON object or dictionary"),
+        ('{"123": null}', "Invalid key-value pair in logit_bias dictionary"),
+        ('{"123": []}', "Invalid key-value pair in logit_bias dictionary"),
+        ('{"123": {}}', "Invalid key-value pair in logit_bias dictionary"),
+        ('{"123": true}', "Invalid key-value pair in logit_bias dictionary"),
+        ('{"123": false}', "Invalid key-value pair in logit_bias dictionary"),
+        ({123: None}, "Invalid key-value pair in logit_bias dictionary"),
+        ({None: 1}, "Invalid key-value pair in logit_bias dictionary"),
+        ({True: 1}, "Invalid key-value pair in logit_bias dictionary"),
+        ('{"abc": 1}', "Invalid key-value pair in logit_bias dictionary"),
+        ('{"123": 101}', "Invalid key-value pair in logit_bias dictionary"),
+        ('{"123": -101}', "Invalid key-value pair in logit_bias dictionary"),
+    ),
+)
+def test_openai_logit_bias_invalid(value, match):
+    from pydantic import ValidationError
+
+    from llm.default_plugins.openai_models import SharedOptions
+
+    with pytest.raises(ValidationError, match=match):
+        SharedOptions(logit_bias=value)
+
+
+@pytest.mark.parametrize("raw", ("[]", '{"123": null}'))
+def test_cli_logit_bias_invalid_returns_validation_error(raw):
+    runner = CliRunner()
+    result = runner.invoke(cli, ["-m", "4o-mini", "-o", "logit_bias", raw, "hi"])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "logit_bias" in result.output
+
+
+@pytest.mark.parametrize(
     "model_id",
     (
         "gpt-5.1",
