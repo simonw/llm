@@ -1229,8 +1229,17 @@ class SharedOptions(llm.Options):
             except json.JSONDecodeError:
                 raise ValueError("Invalid JSON in logit_bias string")
 
+        if not isinstance(logit_bias, dict):
+            raise ValueError(  # noqa: TRY004
+                "logit_bias must be a JSON object or dictionary"
+            )
+
         validated_logit_bias = {}
         for key, value in logit_bias.items():
+            if isinstance(key, bool) or isinstance(value, bool):
+                raise ValueError(  # noqa: TRY004
+                    "Invalid key-value pair in logit_bias dictionary"
+                )
             try:
                 int_key = int(key)
                 int_value = int(value)
@@ -1238,7 +1247,7 @@ class SharedOptions(llm.Options):
                     validated_logit_bias[int_key] = int_value
                 else:
                     raise ValueError("Value must be between -100 and 100")
-            except ValueError:
+            except (ValueError, TypeError):
                 raise ValueError("Invalid key-value pair in logit_bias dictionary")
 
         return validated_logit_bias
