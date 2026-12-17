@@ -71,6 +71,23 @@ class RawServerToolOnlyModel(ServerToolsOnlyModel):
         return (llm.ServerSideTool,)
 
 
+@pytest.mark.parametrize("spec", ["_Search", '_Search("demo")'])
+def test_tools_list_model_declared_class_with_required_argument(
+    mock_model, monkeypatch, spec
+):
+    class _Search(llm.ServerSideTool):
+        def __init__(self, source: str):
+            self.source = source
+
+    monkeypatch.setattr(type(mock_model), "supported_server_side_tools", (_Search,))
+    result = CliRunner().invoke(
+        cli.cli, ["tools", "-m", "mock", spec], catch_exceptions=False
+    )
+
+    assert result.exit_code == 0
+    assert "_Search(source: str)" in result.output
+
+
 def test_server_side_tool_raw_spec_escape_hatch():
     tool = llm.ServerSideTool({"type": "browser_search"})
     model = ServerToolsOnlyModel()
