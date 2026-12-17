@@ -4582,12 +4582,11 @@ def _gather_tools(
             )
         )
     for tool_spec in tool_specs:
-        if not tool_spec[0].isupper():
-            # It's a function
-            tools.append(available_tools[tool_spec])
-        else:
-            # It's a class
+        name = tool_spec.split("(", 1)[0].strip()
+        if name in server_side_tool_classes or tool_spec[0].isupper():
             tools.append(instantiate_from_spec(registered_classes, tool_spec))
+        else:
+            tools.append(available_tools[tool_spec])
     return tools
 
 
