@@ -1898,7 +1898,7 @@ select
 from attachments
 join prompt_attachments
     on attachments.id = prompt_attachments.attachment_id
-where prompt_attachments.response_id in ({placeholders})
+where prompt_attachments.response_id in (select value from json_each(:ids))
 order by prompt_attachments."order"
 """
 
@@ -1915,7 +1915,7 @@ select
     ) as aliases
 from {table}
 join fragments on {table}.fragment_id = fragments.id
-where {table}.response_id in ({placeholders})
+where {table}.response_id in (select value from json_each(:ids))
 order by {table}."order"
 """
 
@@ -1990,7 +1990,7 @@ select responses.id,
         '[]'
     ) as tool_results
 from responses
-where id in ({placeholders})
+where id in (select value from json_each(:ids))
 """
 
 
@@ -2013,24 +2013,21 @@ def legacy_log_row_extras(db, ids: list[str]) -> dict[str, dict]:
     }
     if not ids:
         return extras
-    placeholders = ",".join("?" * len(ids))
+    # Bind one JSON array so "llm logs -n 0" cannot exhaust SQLite's variable limit.
+    params = {"ids": json.dumps(ids)}
 
-    for attachment in db.query(
-        LEGACY_ATTACHMENTS_SQL.format(placeholders=placeholders), ids
-    ):
+    for attachment in db.query(LEGACY_ATTACHMENTS_SQL, params):
         attachment = dict(attachment)
         response_id = attachment.pop("response_id")
         extras[response_id]["attachments"].append(attachment)
 
     for table in ("prompt_fragments", "system_fragments"):
-        for fragment in db.query(
-            LEGACY_FRAGMENTS_SQL.format(table=table, placeholders=placeholders), ids
-        ):
+        for fragment in db.query(LEGACY_FRAGMENTS_SQL.format(table=table), params):
             fragment = dict(fragment)
             response_id = fragment.pop("response_id")
             extras[response_id][table].append(fragment)
 
-    for row in db.query(LEGACY_TOOLS_SQL.format(placeholders=placeholders), ids):
+    for row in db.query(LEGACY_TOOLS_SQL, params):
         extras[row["id"]].update(
             {
                 "tools": json.loads(row["tools"]),
