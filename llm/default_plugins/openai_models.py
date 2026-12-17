@@ -1741,8 +1741,9 @@ class Chat(_Shared, KeyModel):
                 chunks.append(chunk)
                 if chunk.usage:
                     usage = chunk.usage.model_dump()
-                if chunk.choices and chunk.choices[0].delta:
-                    for tool_call in chunk.choices[0].delta.tool_calls or []:
+                delta = chunk.choices[0].delta if chunk.choices else None
+                if delta is not None:
+                    for tool_call in delta.tool_calls or []:
                         if tool_call.function.arguments is None:
                             tool_call.function.arguments = ""
                         idx = _streamed_tool_call_index(tool_calls, tool_call)
@@ -1763,14 +1764,10 @@ class Chat(_Shared, KeyModel):
                                 chunk=tool_call.function.arguments,
                                 tool_call_id=tool_calls[idx].id,
                             )
-                try:
-                    content = chunk.choices[0].delta.content
-                except IndexError:
-                    content = None
-                if content:
                     # Empty strings are noise (OpenAI's first chunk
                     # with role=assistant has content="").
-                    yield StreamEvent(type="text", chunk=content)
+                    if delta.content:
+                        yield StreamEvent(type="text", chunk=delta.content)
             response.response_json = remove_dict_none_values(combine_chunks(chunks))
             if tool_calls:
                 for value in tool_calls.values():
@@ -1860,8 +1857,9 @@ class AsyncChat(_Shared, AsyncKeyModel):
                 if chunk.usage:
                     usage = chunk.usage.model_dump()
                 chunks.append(chunk)
-                if chunk.choices and chunk.choices[0].delta:
-                    for tool_call in chunk.choices[0].delta.tool_calls or []:
+                delta = chunk.choices[0].delta if chunk.choices else None
+                if delta is not None:
+                    for tool_call in delta.tool_calls or []:
                         if tool_call.function.arguments is None:
                             tool_call.function.arguments = ""
                         idx = _streamed_tool_call_index(tool_calls, tool_call)
@@ -1882,12 +1880,8 @@ class AsyncChat(_Shared, AsyncKeyModel):
                                 chunk=tool_call.function.arguments,
                                 tool_call_id=tool_calls[idx].id,
                             )
-                try:
-                    content = chunk.choices[0].delta.content
-                except IndexError:
-                    content = None
-                if content:
-                    yield StreamEvent(type="text", chunk=content)
+                    if delta.content:
+                        yield StreamEvent(type="text", chunk=delta.content)
             if tool_calls:
                 for value in tool_calls.values():
                     response.add_tool_call(
@@ -3354,9 +3348,11 @@ def combine_chunks(chunks: list) -> dict:
             if not hasattr(choice, "delta"):
                 content += choice.text
                 continue
-            role = choice.delta.role
-            if choice.delta.content is not None:
-                content += choice.delta.content
+            # A finish chunk can carry a null delta and still report a stop reason.
+            if choice.delta is not None:
+                role = choice.delta.role
+                if choice.delta.content is not None:
+                    content += choice.delta.content
             if choice.finish_reason is not None:
                 finish_reason = choice.finish_reason
 
