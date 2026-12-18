@@ -56,6 +56,7 @@ The following plugins add new {ref}`tools <tools>` that can be used by models:
 - **[llm-tools-datasette](https://github.com/simonw/llm-tools-datasette)** can run SQL queries against a remote [Datasette](https://datasette.io/) instance.
 - **[llm-tools-exa](https://github.com/daturkel/llm-tools-exa)** by Dan Turkel can perform web searches and question-answering using [exa.ai](https://exa.ai/).
 - **[llm-tools-rag](https://github.com/daturkel/llm-tools-rag)** by Dan Turkel can perform searches over your LLM embedding collections for simple RAG.
+- **[llm-tools-desearch](https://pypi.org/project/llm-tools-desearch/)** adds a web search tool that returns source links with titles and matching passages when available.
 
 (plugin-directory-loaders)=
 ## Fragments and template loaders
