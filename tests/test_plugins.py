@@ -1223,3 +1223,66 @@ def tool_activity_rows(db):
             }
         )
     return out
+
+
+def test_register_models_plugin_error_warns_and_continues():
+    class BrokenModelsPlugin:
+        __name__ = "BrokenModelsPlugin"
+
+        @hookimpl
+        def register_models(self, register):
+            raise ConnectionRefusedError("[Errno 111] Connection refused")
+
+    try:
+        plugins.pm.register(BrokenModelsPlugin(), name="BrokenModelsPlugin")
+
+        runner = CliRunner()
+        result = runner.invoke(cli.cli, ["models"])
+        assert result.exit_code == 0, result.output
+        assert "echo" in result.stdout
+        assert "BrokenModelsPlugin" in result.stderr
+        assert "Connection refused" in result.stderr
+
+        # Stderr warnings must not corrupt JSON output on stdout
+        json_result = runner.invoke(cli.cli, ["models", "--json"])
+        assert json_result.exit_code == 0, json_result.output
+        models_data = json.loads(json_result.stdout)
+        assert any(m["model_id"] == "echo" for m in models_data)
+        assert "BrokenModelsPlugin" in json_result.stderr
+
+        # Querying another healthy model must still work
+        prompt_result = runner.invoke(cli.cli, ["-m", "echo", "hello"])
+        assert prompt_result.exit_code == 0, prompt_result.output
+        assert "hello" in prompt_result.stdout
+        assert "BrokenModelsPlugin" in prompt_result.stderr
+    finally:
+        plugins.pm.unregister(name="BrokenModelsPlugin")
+
+
+def test_register_embedding_models_plugin_error_warns_and_continues(capsys):
+    class BrokenEmbeddingModelsPlugin:
+        __name__ = "BrokenEmbeddingModelsPlugin"
+
+        @hookimpl
+        def register_embedding_models(self, register):
+            raise ConnectionRefusedError("[Errno 111] Connection refused")
+
+    try:
+        plugins.pm.register(
+            BrokenEmbeddingModelsPlugin(), name="BrokenEmbeddingModelsPlugin"
+        )
+
+        runner = CliRunner()
+        result = runner.invoke(cli.cli, ["embed-models"])
+        assert result.exit_code == 0, result.output
+        assert "embed-demo" in result.stdout
+        assert "BrokenEmbeddingModelsPlugin" in result.stderr
+        assert "Connection refused" in result.stderr
+
+        embedding_models = llm.get_embedding_models()
+        assert any(m.model_id == "embed-demo" for m in embedding_models)
+        captured = capsys.readouterr()
+        assert "BrokenEmbeddingModelsPlugin" in captured.err
+        assert "Connection refused" in captured.err
+    finally:
+        plugins.pm.unregister(name="BrokenEmbeddingModelsPlugin")
