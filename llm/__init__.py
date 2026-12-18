@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import struct
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -113,6 +114,28 @@ def get_plugins(all=False):
     return plugins
 
 
+def _plugin_display_name(plugin: Any, plugin_to_distinfo: dict[Any, Any]) -> str:
+    distinfo = plugin_to_distinfo.get(plugin)
+    if distinfo:
+        return getattr(distinfo, "name", None) or distinfo.project_name
+    return pm.get_name(plugin) or getattr(plugin, "__name__", repr(plugin))
+
+
+def _call_registration_hook(hook_caller: Any, **kwargs: Any) -> None:
+    plugin_to_distinfo = dict(pm.list_plugin_distinfo())
+    for impl in reversed(hook_caller.get_hookimpls()):
+        args = [kwargs[name] for name in impl.argnames]
+        kw = {name: kwargs[name] for name in impl.kwargnames if name in kwargs}
+        try:
+            impl.function(*args, **kw)
+        except Exception as exc:  # noqa: BLE001
+            plugin_name = _plugin_display_name(impl.plugin, plugin_to_distinfo)
+            detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            sys.stderr.write(
+                f"Warning: plugin '{plugin_name}' failed in {hook_caller.name}: {detail}\n"
+            )
+
+
 def get_models_with_aliases() -> list["ModelWithAliases"]:
     model_aliases = []
 
@@ -131,7 +154,9 @@ def get_models_with_aliases() -> list["ModelWithAliases"]:
         model_aliases.append(ModelWithAliases(model, async_model, alias_list))
 
     load_plugins()
-    pm.hook.register_models(register=register, model_aliases=model_aliases)
+    _call_registration_hook(
+        pm.hook.register_models, register=register, model_aliases=model_aliases
+    )
 
     return model_aliases
 
@@ -254,7 +279,7 @@ def get_embedding_models_with_aliases() -> list["EmbeddingModelWithAliases"]:
         model_aliases.append(EmbeddingModelWithAliases(model, alias_list))
 
     load_plugins()
-    pm.hook.register_embedding_models(register=register)
+    _call_registration_hook(pm.hook.register_embedding_models, register=register)
 
     return model_aliases
 
@@ -266,7 +291,7 @@ def get_embedding_models():
         models.append(model)
 
     load_plugins()
-    pm.hook.register_embedding_models(register=register)
+    _call_registration_hook(pm.hook.register_embedding_models, register=register)
     return models
 
 
