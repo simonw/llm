@@ -1347,6 +1347,67 @@ def test_logs_short_tool_call_arguments(logs_db, mock_model, arg, arguments, exp
     assert json.loads(result.output)[0]["tool_calls"][0]["arguments"] == arguments
 
 
+@pytest.mark.parametrize("call_id", [None, "reused"])
+def test_logs_tool_result_row_ids(logs_db, mock_model, call_id):
+    mock_model.enqueue(["done"])
+    response = mock_model.prompt(
+        "compare",
+        tool_results=[
+            ToolResult(name="lookup", output=value, tool_call_id=call_id)
+            for value in ("first", "second")
+        ],
+    )
+    response.text()
+    response.log_to_db(logs_db)
+
+    result = CliRunner().invoke(cli, ["logs", "--json"], catch_exceptions=False)
+    assert result.exit_code == 0
+    results = json.loads(result.output)[0]["tool_results"]
+    ids = [
+        row["id"]
+        for row in logs_db.query(
+            "select id from parts where type = 'tool_result' order by position"
+        )
+    ]
+    assert [r["output"] for r in results] == ["first", "second"]
+    assert [r["tool_call_id"] for r in results] == [call_id, call_id]
+    assert [r["id"] for r in results] == ids
+
+
+def test_logs_server_tool_row_ids_across_messages(logs_db, mock_model):
+    # Each message starts numbering its calls from the same ID.
+    events = []
+    for i, name in enumerate(("one", "two")):
+        kwargs = {"message_index": i, "tool_call_id": "1", "server_executed": True}
+        events.append(
+            StreamEvent(type="tool_call_name", chunk=name, part_index=2 * i, **kwargs)
+        )
+        events.append(
+            StreamEvent(
+                type="tool_result",
+                tool_name=name,
+                chunk="ok",
+                part_index=2 * i + 1,
+                **kwargs,
+            )
+        )
+    mock_model.enqueue(events)
+    response = mock_model.prompt("compare")
+    response.text()
+    response.log_to_db(logs_db)
+
+    result = CliRunner().invoke(cli, ["logs", "--json"], catch_exceptions=False)
+    assert result.exit_code == 0
+    row = json.loads(result.output)[0]
+    for kind in ("tool_call", "tool_result"):
+        parts = row[kind + "s"]
+        assert [part["name"] for part in parts] == ["one", "two"]
+        for part in parts:
+            stored = logs_db["parts"].get(part["id"])
+            assert stored["type"] == kind
+            assert stored["tool_name"] == part["name"]
+
+
 def test_logs_server_side_tool_results(logs_db, mock_model):
     """Server-executed tool calls carry their results inside the
     response itself, so they render in a Tool results section under

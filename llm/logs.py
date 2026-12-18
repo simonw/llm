@@ -19,6 +19,7 @@ again, so the hash always covers the content as the model saw it -
 import datetime
 import hashlib
 import json
+from collections.abc import Iterator
 from typing import Any
 
 from condense_json import UncondenseError, condense_json, uncondense_json
@@ -1573,7 +1574,7 @@ def log_row_extras(store: "LogStore", row: dict) -> dict:
 
     tool_calls = [
         {
-            "id": call_ids.get(part.tool_call_id),
+            "id": next(call_ids, None),
             "tool_id": tool_ids.get(part.name),
             "name": part.name,
             "arguments": part.arguments,
@@ -1602,9 +1603,7 @@ def log_row_extras(store: "LogStore", row: dict) -> dict:
     )
     tool_results = [
         {
-            "id": (server_result_ids if server_executed else result_ids).get(
-                part.tool_call_id
-            ),
+            "id": next(server_result_ids if server_executed else result_ids, None),
             "tool_id": tool_ids.get(part.name),
             "name": part.name,
             "output": part.output,
@@ -1659,20 +1658,21 @@ def _attachment_summary(attachment) -> dict:
     }
 
 
-def _part_ids(store: "LogStore", message_hashes: list, type: str) -> dict:
-    "Map tool_call_id to the parts row id, across the given messages."
-    message_hashes = [hash_ for hash_ in message_hashes if hash_]
-    if not message_hashes:
-        return {}
-    placeholders = ",".join("?" * len(message_hashes))
-    return {
-        json.loads(part_row["payload"]).get("tool_call_id"): part_row["id"]
-        for part_row in store.db.query(
-            f"select id, payload from parts"
-            f" where message_hash in ({placeholders}) and type = ?",
-            message_hashes + [type],
-        )
-    }
+def _part_ids(store: "LogStore", message_hashes: list, type: str) -> Iterator[int]:
+    """Yield row IDs in the same message and part order as _LogRowBuilder.
+
+    A provider's tool_call_id can be missing or reused within a turn.
+    """
+    for row in store.db.query(
+        """
+        select parts.id from json_each(?) as hashes
+        join parts on parts.message_hash = hashes.value
+        where parts.type = ?
+        order by hashes.key, parts.position
+        """,
+        [json.dumps(message_hashes), type],
+    ):
+        yield row["id"]
 
 
 def _instances_by_tool_call_id(
