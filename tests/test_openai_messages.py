@@ -414,6 +414,7 @@ class TestStreamingExecuteYieldsStreamEvents:
         chunks = list(response)
         assert all(isinstance(c, str) for c in chunks)
         assert "".join(chunks) == "Hello"
+        assert response.json()["role"] == "assistant"
 
     def test_text_stream_messages_assembled(self, httpx2_mock):
         httpx2_mock.add_response(
