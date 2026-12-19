@@ -503,6 +503,8 @@ class Nullable:
         ("ValueFlag(flag=true)", ValueFlag, {"flag": True}),
         ("ValueFlag(value=123, flag=false)", ValueFlag, {"value": 123, "flag": False}),
         ("Nullable(nullable=true)", Nullable, {"nullable": True}),
+        ('Files({\n  "dir": "/tmp"\n})', Files, {"dir": "/tmp"}),
+        ('Files(\n  dir="/data"\n)', Files, {"dir": "/data"}),
     ],
 )
 def test_instantiate_valid(spec, expected_cls, expected_attrs):
