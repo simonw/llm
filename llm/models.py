@@ -2870,18 +2870,30 @@ def _trailing_pending_tool_calls(messages) -> list[ToolCall]:
     if last_index is None:
         return []
 
+    from .parts import AttachmentPart
+
     results: list[Any] = []
+    previous_role = "assistant"
     for msg in messages[last_index + 1 :]:
         role = getattr(msg, "role", None)
+        parts = getattr(msg, "parts", None) or []
         if role == "tool":
-            results.extend(
-                p
-                for p in (getattr(msg, "parts", None) or [])
-                if isinstance(p, ToolResultPart)
-            )
+            results.extend(p for p in parts if isinstance(p, ToolResultPart))
+        elif (
+            role == "user"
+            and previous_role == "tool"
+            and parts
+            and all(isinstance(p, AttachmentPart) for p in parts)
+        ):
+            # Attachments returned by tool results are carried in a
+            # user-role message right after the tool-role message. That
+            # carrier is part of the tool results, not a new user turn,
+            # so it does not mean the conversation moved on.
+            pass
         else:
             # Conversation moved on past these calls
             return []
+        previous_role = role
 
     matched_ids = {r.tool_call_id for r in results if r.tool_call_id}
     unmatched_names = [r.name for r in results if not r.tool_call_id]

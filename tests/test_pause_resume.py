@@ -1,12 +1,19 @@
 """Tests for llm.PauseChain and chain resume from message history."""
 
 import asyncio
+import base64
 import json
 
 import pytest
 
 import llm
-from llm.parts import Message, TextPart, ToolCallPart, ToolResultPart
+from llm.parts import (
+    AttachmentPart,
+    Message,
+    TextPart,
+    ToolCallPart,
+    ToolResultPart,
+)
 
 # ---- PauseChain ----
 
@@ -417,3 +424,109 @@ def test_resumed_tool_can_pause_again():
     assert exc_info.value.tool_call.tool_call_id == "tc_again"
     # No provider call was made: the chain paused before reaching the model
     assert len(chain._responses) == 0
+
+
+# ---- partial tool batch whose completed result carries an attachment ----
+
+_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6"
+    "SAAAAABJRU5ErkJggg=="
+)
+
+
+def _paused_photo_batch(calls, state, with_attachment=True):
+    def take_photo() -> llm.ToolOutput:
+        """Take a photo."""
+        calls.append("photo")
+        attachments = (
+            [llm.Attachment(type="image/png", content=_PNG)] if with_attachment else []
+        )
+        return llm.ToolOutput("photo taken", attachments=attachments)
+
+    def needs_approval() -> str:
+        """Run after approval."""
+        if not state["approved"]:
+            raise llm.PauseChain("approval required")
+        calls.append("approved action")
+        return "action completed"
+
+    return [take_photo, needs_approval]
+
+
+def _tool_call_prompt():
+    return json.dumps(
+        {"tool_calls": [{"name": "take_photo"}, {"name": "needs_approval"}]}
+    )
+
+
+async def _amessages(response):
+    return await response.messages()
+
+
+async def _aexecute(response):
+    return await response.execute_tool_calls()
+
+
+async def _atext(chain):
+    return await chain.text()
+
+
+@pytest.mark.parametrize("with_attachment", [True, False])
+def test_resume_partial_batch_with_tool_result_attachment(with_attachment):
+    calls = []
+    state = {"approved": False}
+    tools = _paused_photo_batch(calls, state, with_attachment)
+    model = llm.get_model("echo")
+    first = model.prompt(_tool_call_prompt(), tools=tools)
+    history = [*first.prompt.messages, *first.messages()]
+    with pytest.raises(llm.PauseChain) as exc_info:
+        first.execute_tool_calls()
+    completed = exc_info.value.tool_results
+    assert [result.name for result in completed] == ["take_photo"]
+
+    state["approved"] = True
+    model.chain(messages=history, tool_results=completed, tools=tools).text()
+    assert calls == ["photo", "approved action"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_attachment", [True, False])
+async def test_resume_partial_batch_with_tool_result_attachment_async(
+    with_attachment,
+):
+    calls = []
+    state = {"approved": False}
+    tools = _paused_photo_batch(calls, state, with_attachment)
+    model = llm.get_async_model("echo")
+    first = model.prompt(_tool_call_prompt(), tools=tools)
+    history = [*first.prompt.messages, *await _amessages(first)]
+    with pytest.raises(llm.PauseChain) as exc_info:
+        await _aexecute(first)
+    completed = exc_info.value.tool_results
+
+    state["approved"] = True
+    await _atext(model.chain(messages=history, tool_results=completed, tools=tools))
+    assert calls == ["photo", "approved action"]
+
+
+def test_attachment_only_user_message_after_tool_results_still_moves_on():
+    # An attachment-only user message that does not directly follow the
+    # tool-role message is a new user turn, so nothing is resumed.
+    executed = []
+
+    def upper(text: str) -> str:
+        executed.append(text)
+        return text.upper()
+
+    history = _pending_history() + [
+        Message(
+            role="user",
+            parts=[
+                AttachmentPart(
+                    attachment=llm.Attachment(type="image/png", content=_PNG)
+                )
+            ],
+        ),
+    ]
+    llm.get_model("echo").chain(None, messages=history, tools=[upper]).text()
+    assert executed == []
