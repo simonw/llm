@@ -1828,6 +1828,8 @@ class Response(_BaseResponse):
 
     model: "Model"
     conversation: Optional["Conversation"] = None
+    _live_events: Generator["StreamEvent", None, None] | None = None
+    _live_text: Generator[str, None, None] | None = None
 
     def log_to_db(self, db):
         "Execute this response if needed and record it in a log database."
@@ -1935,7 +1937,11 @@ class Response(_BaseResponse):
 
     def _force(self):
         if not self._done:
-            list(self)
+            for _ in self.stream_events():
+                pass
+            if not self._done:
+                # A closed or failed generator cannot finish the response.
+                raise RuntimeError("Response stream ended before completion")
 
     def text(self) -> str:
         "Return the full text of the response, executing the prompt if needed."
@@ -2123,10 +2129,10 @@ class Response(_BaseResponse):
             details=self.token_details,
         )
 
-    def _iter_events(self):
-        """Drive self.model.execute() once and yield each raw chunk it
-        produces. Callers normalize chunks through _process_chunk.
-        """
+    def _iter_events(self) -> Generator["StreamEvent", None, None]:
+        """One provider execution owns timing, both buffers and completion."""
+        self._start = time.monotonic()
+        self._start_utcnow = datetime.datetime.now(datetime.timezone.utc)
         if isinstance(self.model, Model):
             generator = self.model.execute(
                 self.prompt,
@@ -2147,43 +2153,6 @@ class Response(_BaseResponse):
 
         for chunk in generator:
             assert chunk is not None
-            yield chunk
-
-    def __iter__(self) -> Iterator[str]:
-        self._start = time.monotonic()
-        self._start_utcnow = datetime.datetime.now(datetime.timezone.utc)
-        if self._done:
-            yield from self._chunks
-            return
-
-        for chunk in self._iter_events():
-            text = self._process_chunk(chunk)
-            if text is not None:
-                yield text
-
-        if self.conversation:
-            self.conversation._record_response(self)
-        self._end = time.monotonic()
-        self._done = True
-        self._on_done()
-
-    def stream_events(self):
-        """Yield StreamEvent objects as the model produces them.
-
-        Whichever of __iter__ and stream_events runs first during live
-        streaming consumes the underlying generator. After completion,
-        both work — each replays from its own buffer.
-        """
-        if self._done:
-            yield from self._stream_events
-            return
-
-        self._start = time.monotonic()
-        self._start_utcnow = datetime.datetime.now(datetime.timezone.utc)
-        for chunk in self._iter_events():
-            # _process_chunk appends to self._stream_events; use it as
-            # the canonical source for what to yield so the replay path
-            # matches the live path byte-for-byte.
             self._process_chunk(chunk)
             yield self._stream_events[-1]
 
@@ -2191,7 +2160,36 @@ class Response(_BaseResponse):
             self.conversation._record_response(self)
         self._end = time.monotonic()
         self._done = True
+        self._live_events = self._live_text = None
         self._on_done()
+
+    def _iter_text(self) -> Generator[str, None, None]:
+        events = self.stream_events()
+        try:
+            for event in events:
+                if event.type == "text":
+                    yield event.chunk
+        finally:
+            if not self._done:
+                events.close()
+
+    def __iter__(self) -> Iterator[str]:
+        if self._done:
+            return (chunk for chunk in self._chunks)
+        # Keep the text reader alive even for next(iter(response)).
+        if self._live_text is None:
+            self._live_text = self._iter_text()
+        return self._live_text
+
+    def stream_events(self) -> Generator["StreamEvent", None, None]:
+        """Text and event readers share one live stream. Once complete,
+        each can replay its own buffer from the beginning.
+        """
+        if self._done:
+            return (event for event in self._stream_events)
+        if self._live_events is None:
+            self._live_events = self._iter_events()
+        return self._live_events
 
     def messages(self) -> list[Any]:
         """List of Message objects produced by this response.
