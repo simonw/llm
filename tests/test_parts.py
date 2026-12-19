@@ -535,12 +535,21 @@ class TestStreamEventsFromStreamEventPlugin:
                 part_index=0,
                 provider_metadata={"anthropic": {"signature": "final"}},
             ),
+            llm.parts.StreamEvent(
+                type="reasoning",
+                chunk="",
+                part_index=0,
+                provider_metadata={"anthropic": None, "cached": False},
+            ),
         ]
         mock_model.enqueue(events)
         response = mock_model.prompt("hi")
         response.text()
         part = response.messages()[0].parts[0]
-        assert part.provider_metadata == {"anthropic": {"signature": "final"}}
+        assert part.provider_metadata == {
+            "anthropic": {"signature": "final"},
+            "cached": False,
+        }
 
     def test_redacted_reasoning_event_emits_marker_part(self, mock_model):
         # A reasoning StreamEvent with redacted=True yields a
@@ -684,11 +693,15 @@ class TestStreamEventsFromStreamEventPlugin:
             llm.parts.TextPart(text="answer"),
         ]
 
-    def test_empty_reasoning_group_without_metadata_is_dropped(self, mock_model):
-        # No text, no redacted marker, no metadata: nothing worth
-        # preserving, so no Part is built.
+    @pytest.mark.parametrize("metadata", [None, {"anthropic": None}])
+    def test_empty_reasoning_group_without_metadata_is_dropped(
+        self, mock_model, metadata
+    ):
+        # No text, no redacted marker, no metadata value worth preserving.
         events = [
-            llm.parts.StreamEvent(type="reasoning", chunk=""),
+            llm.parts.StreamEvent(
+                type="reasoning", chunk="", provider_metadata=metadata
+            ),
             llm.parts.StreamEvent(type="text", chunk="hi"),
         ]
         mock_model.enqueue(events)
