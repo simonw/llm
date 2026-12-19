@@ -374,6 +374,52 @@ def test_execute_prompt_with_a_template(
         mocked_openai_chat.reset()
 
 
+@pytest.mark.parametrize(
+    "args,expected",
+    (
+        ([], "Summarize the following:\nMeeting notes"),
+        (["briefly"], "Summarize the following:\nMeeting notes briefly"),
+    ),
+)
+def test_template_appends_piped_input(templates_path, args, expected):
+    (templates_path / "summary.yaml").write_text(
+        "prompt: 'Summarize the following:'", "utf-8"
+    )
+    result = CliRunner().invoke(
+        cli,
+        ["-m", "echo", "-t", "summary", *args],
+        input="Meeting notes",
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output)["prompt"] == expected
+
+
+@pytest.mark.parametrize(
+    "attachment",
+    ("attachments: ['-']", "attachment_types:\n- type: image/png\n  value: '-'"),
+)
+@pytest.mark.parametrize(
+    "text,args", (("Describe this", []), ("Describe $input", ["this"]))
+)
+def test_template_stdin_attachment(templates_path, mock_model, attachment, text, args):
+    (templates_path / "describe.yaml").write_text(
+        f"prompt: {text}\n{attachment}", "utf-8"
+    )
+    content = b"\x89PNG\r\n\x1a\n"
+    mock_model.enqueue(["A picture"])
+    result = CliRunner().invoke(
+        cli,
+        ["-m", "mock", "-t", "describe", *args],
+        input=content,
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    prompt = mock_model.history[0][0]
+    assert prompt.prompt == "Describe this"
+    assert prompt.attachments[0].content == content
+
+
 @mock.patch.dict(os.environ, {"OPENAI_API_KEY": "X"})
 def test_execute_prompt_with_multiple_templates_in_order(
     templates_path, mocked_openai_chat

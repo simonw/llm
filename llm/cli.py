@@ -965,9 +965,19 @@ def prompt(
                 template_obj, tools, python_tools
             )
 
-        # Read stdin before applying the first template so templates compose
-        # from left to right, with each one receiving the previous result.
-        if any("input" in template_obj.vars() for template_obj in template_objs):
+        # Combine piped text with the argument before applying templates,
+        # even without $input. Leave stdin for attachments that request it.
+        stdin_attachment = any(
+            "-" in (obj.attachments or [])
+            or any(item.value == "-" for item in obj.attachment_types or [])
+            for obj in template_objs
+        )
+        uses_input = any("input" in obj.vars() for obj in template_objs)
+        if (
+            not show_model_options
+            and not stdin_attachment
+            and (uses_input or not sys.stdin.isatty())
+        ):
             prompt = read_prompt()
 
         for template_obj in template_objs:
