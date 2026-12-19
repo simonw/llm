@@ -594,7 +594,6 @@ class Prompt:
             AttachmentPart,
             Message,
             TextPart,
-            ToolResultPart,
         )
 
         if self._explicit_messages is not None:
@@ -606,21 +605,12 @@ class Prompt:
             result.append(Message(role="system", parts=[TextPart(text=self.system)]))
 
         if self.tool_results:
-            result.append(
-                Message(
-                    role="tool",
-                    parts=[
-                        ToolResultPart(
-                            name=tr.name,
-                            output=tr.output,
-                            tool_call_id=tr.tool_call_id,
-                            exception=_format_tool_exception(tr.exception),
-                            attachments=list(tr.attachments or []),
-                        )
-                        for tr in self.tool_results
-                    ],
-                )
-            )
+            tool_attachments = [
+                attachment
+                for tr in self.tool_results
+                for attachment in (tr.attachments or [])
+            ]
+            _append_tool_results_to_chain(result, self.tool_results, tool_attachments)
 
         user_parts: list[Any] = []
         if self.prompt:
@@ -687,35 +677,26 @@ def _append_turn_input(
 ) -> list[Any]:
     """Append a turn's new input to a message chain.
 
-    A tool-role message for any tool results, then a user-role message
-    built from fragments + prompt text + attachments. This is what makes
-    ``messages=`` mean "authoritative history" without the other prompt
-    arguments being silently dropped from the chain. Mutates and returns
-    ``chain``.
+    A tool-role message for any tool results, a user-role attachment
+    message for any attachments those tools returned, then a user-role
+    message built from fragments + prompt text + attachments. This is
+    what makes ``messages=`` mean "authoritative history" without the
+    other prompt arguments being silently dropped from the chain.
+    Mutates and returns ``chain``.
     """
     from .parts import (
         AttachmentPart,
         Message,
         TextPart,
-        ToolResultPart,
     )
 
     if tool_results:
-        chain.append(
-            Message(
-                role="tool",
-                parts=[
-                    ToolResultPart(
-                        name=tr.name,
-                        output=tr.output,
-                        tool_call_id=tr.tool_call_id,
-                        exception=_format_tool_exception(tr.exception),
-                        attachments=list(tr.attachments or []),
-                    )
-                    for tr in tool_results
-                ],
-            )
-        )
+        tool_attachments = [
+            attachment
+            for tr in tool_results
+            for attachment in (tr.attachments or [])
+        ]
+        _append_tool_results_to_chain(chain, tool_results, tool_attachments)
 
     user_parts: list[Any] = []
     # Fragments are concatenated into the prompt text before it is
@@ -2903,18 +2884,30 @@ def _trailing_pending_tool_calls(messages) -> list[ToolCall]:
     if last_index is None:
         return []
 
+    from .parts import AttachmentPart
+
     results: list[Any] = []
+    previous_role = "assistant"
     for msg in messages[last_index + 1 :]:
         role = getattr(msg, "role", None)
+        parts = getattr(msg, "parts", None) or []
         if role == "tool":
-            results.extend(
-                p
-                for p in (getattr(msg, "parts", None) or [])
-                if isinstance(p, ToolResultPart)
-            )
+            results.extend(p for p in parts if isinstance(p, ToolResultPart))
+        elif (
+            role == "user"
+            and previous_role == "tool"
+            and parts
+            and all(isinstance(p, AttachmentPart) for p in parts)
+        ):
+            # Attachments returned by tool results are carried in a
+            # user-role message right after the tool-role message. That
+            # carrier is part of the tool results, not a new user turn,
+            # so it does not mean the conversation moved on.
+            pass
         else:
             # Conversation moved on past these calls
             return []
+        previous_role = role
 
     matched_ids = {r.tool_call_id for r in results if r.tool_call_id}
     unmatched_names = [r.name for r in results if not r.tool_call_id]
