@@ -4,6 +4,7 @@ import textwrap
 from importlib.metadata import version
 from unittest import mock
 
+import httpx2
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -236,3 +237,33 @@ def test_fragment_url_user_agent(mocked_openai_chat, user_path):
     llm_version = version("llm")
     expected_user_agent = f"llm/{llm_version} (https://llm.datasette.io/)"
     assert fragment_request.headers["User-Agent"] == expected_user_agent
+
+
+@pytest.mark.parametrize("args", [["-m", "echo", "-f"], ["logs", "-f"]])
+def test_fragment_url_http_error(args, httpx2_mock, logs_db):
+    url = "https://example.com/private.txt?token=secret"
+    httpx2_mock.add_response(url=url, status_code=403)
+    result = CliRunner().invoke(cli, [*args, url], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert (
+        result.output
+        == "Error: Could not load fragment from example.com: HTTP 403 Forbidden\n"
+    )
+
+
+def test_fragment_url_timeout(httpx2_mock):
+    url = "https://example.com/fragment.txt"
+    httpx2_mock.add_exception(httpx2.ReadTimeout("Timed out"), url=url)
+    result = CliRunner().invoke(
+        cli, ["fragments", "set", "docs", url], catch_exceptions=False
+    )
+    assert result.exit_code == 1
+    assert result.output == "Error: Could not load fragment: Timed out\n"
+
+
+def test_invalid_fragment_url():
+    result = CliRunner().invoke(
+        cli, ["-m", "echo", "-f", "https://example.com:bad/"], catch_exceptions=False
+    )
+    assert result.exit_code == 1
+    assert "Error: Could not load fragment: Invalid port" in result.output
