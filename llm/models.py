@@ -1442,13 +1442,13 @@ class _BaseResponse:
                         "Allocate a new part_index for a different content type."
                     )
 
-            pm_merged: dict[str, Any] | None = None
+            # Last non-None value wins per top-level key.
+            merged: dict[str, Any] = {}
             for e in evs:
-                if e.provider_metadata:
-                    merged = dict(pm_merged) if pm_merged else {}
-                    for k, v in e.provider_metadata.items():
+                for k, v in (e.provider_metadata or {}).items():
+                    if v is not None:
                         merged[k] = v
-                    pm_merged = merged
+            pm_merged = merged or None
 
             mi = group_message[pi]
             if fam_first == "text":
