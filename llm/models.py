@@ -17,6 +17,7 @@ from collections.abc import (
     Iterator,
 )
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -3257,45 +3258,33 @@ class AsyncChainResponse(_BaseChainResponse):
                 break
 
     async def __aiter__(self) -> AsyncIterator[str]:
-        # Round-boundary separator - same reasoning as the sync chain.
-        last_char = ""
-        async for response_item in self.responses():
-            first_chunk = True
-            async for chunk in response_item:
-                if not chunk:
-                    continue
-                if (
-                    first_chunk
-                    and last_char
-                    and not last_char.isspace()
-                    and not chunk[0].isspace()
-                ):
-                    yield " "
-                first_chunk = False
-                yield chunk
-                last_char = chunk[-1]
+        async with aclosing(self.astream_events()) as events:
+            async for event in events:
+                if event.type == "text" and event.chunk:
+                    yield event.chunk
 
     async def astream_events(self):
         "Yield StreamEvents from every response in the chain."
         from .parts import StreamEvent
 
-        # Same round-boundary separator as __aiter__, synthesized at the
-        # chain level so it is never part of a response's events.
+        # Synthesize the round-boundary separator at the chain level so
+        # it is never part of a response's events.
         last_char = ""
         async for response_item in self.responses():
             first_text = True
-            async for event in response_item.astream_events():
-                if event.type == "text" and event.chunk:
-                    if (
-                        first_text
-                        and last_char
-                        and not last_char.isspace()
-                        and not event.chunk[0].isspace()
-                    ):
-                        yield StreamEvent(type="text", chunk=" ")
-                    first_text = False
-                    last_char = event.chunk[-1]
-                yield event
+            async with aclosing(response_item.astream_events()) as events:
+                async for event in events:
+                    if event.type == "text" and event.chunk:
+                        if (
+                            first_text
+                            and last_char
+                            and not last_char.isspace()
+                            and not event.chunk[0].isspace()
+                        ):
+                            yield StreamEvent(type="text", chunk=" ")
+                        first_text = False
+                        last_char = event.chunk[-1]
+                    yield event
 
     async def text(self) -> str:
         all_chunks = []
