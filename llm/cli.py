@@ -269,11 +269,22 @@ def resolve_fragments(
         if fragment.startswith(("http://", "https://")):
             llm_version = version("llm")
             headers = {"User-Agent": f"llm/{llm_version} (https://llm.datasette.io/)"}
-            client = httpx2.Client(
-                follow_redirects=True, max_redirects=3, headers=headers
-            )
-            response = client.get(fragment)
-            response.raise_for_status()
+            try:
+                with httpx2.Client(
+                    follow_redirects=True, max_redirects=3, headers=headers
+                ) as client:
+                    response = client.get(fragment)
+                    response.raise_for_status()
+            except httpx2.HTTPStatusError as ex:
+                # A fragment URL may include signed query parameters.
+                raise click.ClickException(
+                    f"Could not load fragment from {ex.request.url.host}: "
+                    f"HTTP {ex.response.status_code} {ex.response.reason_phrase}"
+                )
+            except (httpx2.RequestError, httpx2.InvalidURL) as ex:
+                raise click.ClickException(
+                    f"Could not load fragment: {str(ex) or type(ex).__name__}"
+                )
             resolved.append(Fragment(response.text, fragment))
         elif fragment == "-":
             resolved.append(Fragment(sys.stdin.read(), "-"))
