@@ -989,7 +989,8 @@ class TestAsyncStreamEvents:
         assert seen_types == ["reasoning", "text"]
 
     @pytest.mark.asyncio
-    async def test_closing_stream_events_closes_provider_generator(self):
+    @pytest.mark.parametrize("stream", ["response", "chain_events", "chain_text"])
+    async def test_closing_stream_closes_provider_generator(self, stream):
         class ResourceModel(llm.AsyncModel):
             model_id = "resource-model"
 
@@ -1004,11 +1005,17 @@ class TestAsyncStreamEvents:
                     self.resource_closed = True
 
         model = ResourceModel()
-        response = model.prompt("x")
+        if stream == "response":
+            iterator = model.prompt("x").astream_events()
+        else:
+            chain = model.conversation().chain("x")
+            iterator = (
+                chain.astream_events() if stream == "chain_events" else aiter(chain)
+            )
 
-        async with aclosing(response.astream_events()) as events:
-            event = await anext(events)
-            assert event.chunk == "first"
+        async with aclosing(iterator) as events:
+            item = await anext(events)
+            assert (item if stream == "chain_text" else item.chunk) == "first"
 
         assert model.resource_closed
 
