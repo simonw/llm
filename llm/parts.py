@@ -250,6 +250,37 @@ class Message:
         )
 
 
+def _trailing_pending_tool_call_parts(messages: list[Message]) -> list[ToolCallPart]:
+    """Find local calls in the latest assistant turn that still need results."""
+    results: list[ToolResultPart] = []
+    for message in reversed(messages):
+        if message.role != "tool":
+            break
+        results.extend(
+            part for part in message.parts if isinstance(part, ToolResultPart)
+        )
+    else:
+        return []
+    if message.role != "assistant":
+        return []
+
+    matched_ids = {result.tool_call_id for result in results if result.tool_call_id}
+    # Older histories can lack IDs. Consume one result per matching name.
+    unmatched_names = [result.name for result in results if not result.tool_call_id]
+    pending: list[ToolCallPart] = []
+    for part in message.parts:
+        if not isinstance(part, ToolCallPart) or part.server_executed:
+            continue
+        if part.tool_call_id:
+            if part.tool_call_id in matched_ids:
+                continue
+        elif part.name in unmatched_names:
+            unmatched_names.remove(part.name)
+            continue
+        pending.append(part)
+    return pending
+
+
 def normalize_parts(items: Any) -> list[Part]:
     """Normalize helper inputs to a list of Part objects.
 
