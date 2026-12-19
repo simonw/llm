@@ -935,6 +935,93 @@ class TestPartIndexAutoAllocation:
 class TestStreamEventsLiveDuringStreaming:
     """Client code sees events arrive before the response is done"""
 
+    def test_text_drains_partial_response_once(self, mock_model):
+        mock_model.enqueue(["first", " second"])
+        conversation = mock_model.conversation()
+        response = conversation.prompt("hi")
+        completed = []
+        response.on_done(completed.append)
+
+        chunks = iter(response)
+        assert next(chunks) == "first"
+        assert response.text() == "first second"
+        assert list(chunks) == []
+        assert len(mock_model.history) == 1
+        assert completed == conversation.responses == [response]
+        assert list(response) == ["first", " second"]
+
+    def test_usage_after_one_chunk(self, mock_model):
+        mock_model.enqueue(["one", "two"])
+        response = mock_model.prompt("hi")
+        assert next(iter(response)) == "one"
+        assert response.usage().output == 2
+        assert response.text() == "onetwo"
+        assert len(mock_model.history) == 1
+
+    def test_messages_after_one_event(self, mock_model):
+        mock_model.enqueue([llm.parts.StreamEvent(type="reasoning", chunk="r"), "hi"])
+        response = mock_model.prompt("hi")
+        events = response.stream_events()
+        assert next(events).type == "reasoning"
+        assert response.messages()[0].parts == [
+            llm.parts.ReasoningPart(text="r"),
+            llm.parts.TextPart(text="hi"),
+        ]
+        assert list(events) == []
+        assert [e.chunk for e in response.stream_events()] == ["r", "hi"]
+        assert len(mock_model.history) == 1
+
+    def test_switch_from_text_to_events(self, mock_model):
+        mock_model.enqueue(["first", "second"])
+        response = mock_model.prompt("hi")
+        chunks = iter(response)
+        assert next(chunks) == "first"
+        assert [e.chunk for e in response.stream_events()] == ["second"]
+        assert list(chunks) == []
+        assert response.text() == "firstsecond"
+        assert len(mock_model.history) == 1
+
+    @pytest.mark.parametrize("events", [False, True])
+    def test_close_partial_response(self, events):
+        closed = []
+
+        class Model(llm.Model):
+            model_id = "close"
+
+            def execute(self, prompt, stream, response, conversation):
+                try:
+                    yield "first"
+                    yield "second"
+                finally:
+                    closed.append(True)
+
+        conversation = Model().conversation()
+        response = conversation.prompt("hi")
+        it = response.stream_events() if events else iter(response)
+        next(it)
+        it.close()
+        assert closed == [True]
+        with pytest.raises(RuntimeError):
+            response.text()
+        assert conversation.responses == []
+
+    def test_partial_response_propagates_provider_failure(self):
+        class Model(llm.Model):
+            model_id = "failing"
+
+            def execute(self, prompt, stream, response, conversation):
+                yield "first"
+                raise ValueError("stream failed")
+
+        conversation = Model().conversation()
+        response = conversation.prompt("hi")
+        assert next(iter(response)) == "first"
+        with pytest.raises(ValueError, match="stream failed"):
+            response.text()
+        with pytest.raises(RuntimeError):
+            response.text()
+        assert conversation.responses == []
+
     def test_events_arrive_before_done(self, mock_model):
         events = [
             llm.parts.StreamEvent(type="reasoning", chunk="t", part_index=0),
