@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sqlite3
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -7,7 +8,8 @@ from itertools import islice
 from typing import Any, cast
 
 from sqlite_utils import Database
-from sqlite_utils.db import Table
+from sqlite_utils.db import SQLITE_MAX_VARS, Table
+from sqlite_utils.utils import chunks
 
 from .embeddings_migrations import embeddings_migrations
 from .models import Attachment, EmbeddingModel
@@ -237,6 +239,11 @@ class Collection:
         batch_size = min(batch_size, (self.model().batch_size or batch_size))
         iterator = iter(entries)
         collection_id = self.id
+        variable_limit = (
+            self.db.conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+            if hasattr(self.db.conn, "getlimit")
+            else SQLITE_MAX_VARS
+        )
         while True:
             batch = [
                 (id, self._materialize(value), metadata)
@@ -247,17 +254,17 @@ class Collection:
             # Calculate hashes first
             items_and_hashes = [(item, self.content_hash(item[1])) for item in batch]
             # Skip only IDs whose own content is unchanged.
-            existing_items = {
-                (row["id"], row["content_hash"])
-                for row in self.db.query(
+            existing_items: set[tuple[str, bytes]] = set()
+            for chunk in chunks(items_and_hashes, variable_limit - 1):
+                hashes = [content_hash for _, content_hash in chunk]
+                rows = self.db.query(
                     """
                     select id, content_hash from embeddings
                     where collection_id = ? and content_hash in ({})
-                    """.format(",".join("?" for _ in items_and_hashes)),
-                    [collection_id]
-                    + [item_and_hash[1] for item_and_hash in items_and_hashes],
+                    """.format(",".join("?" for _ in hashes)),
+                    [collection_id, *hashes],
                 )
-            }
+                existing_items.update((row["id"], row["content_hash"]) for row in rows)
             filtered_batch = [
                 item
                 for item, content_hash in items_and_hashes
