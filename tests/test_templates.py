@@ -645,3 +645,45 @@ def test_templates_edit_invalid_yaml(templates_path, monkeypatch):
     result = runner.invoke(cli, ["templates", "edit", "broken"])
     assert result.exit_code == 1
     assert result.output.startswith("Error: Invalid YAML: ")
+
+
+@pytest.mark.parametrize("name", ("a/b", "../escape", "a\\b", "bad:name"))
+@pytest.mark.parametrize("command", ("save", "edit"))
+def test_templates_invalid_name(user_path, templates_path, monkeypatch, name, command):
+    monkeypatch.setattr("click.edit", lambda filename: None)
+
+    def files():
+        # Ignore logs.db, which llm prompt creates before handling --save
+        return sorted(
+            p for p in pathlib.Path(user_path).rglob("*") if "logs.db" not in p.name
+        )
+
+    before = files()
+    if command == "save":
+        args = ["the-prompt", "--save", name]
+    else:
+        args = ["templates", "edit", name]
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 1
+    assert result.output == (
+        f"Error: Invalid template name '{name}' - cannot contain /, \\ or :\n"
+    )
+    # Nothing was written, inside or outside the templates directory
+    assert files() == before
+
+
+@pytest.mark.parametrize("command", ("save", "edit"))
+def test_templates_valid_name(templates_path, monkeypatch, command):
+    monkeypatch.setattr("click.edit", lambda filename: None)
+    if command == "save":
+        args = ["the-prompt", "--save", "my-template.v2"]
+    else:
+        args = ["templates", "edit", "my-template.v2"]
+    result = CliRunner().invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 0
+    assert (templates_path / "my-template.v2.yaml").exists()
+    result = CliRunner().invoke(
+        cli, ["templates", "show", "my-template.v2"], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    assert "name: my-template.v2" in result.output
