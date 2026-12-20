@@ -3903,6 +3903,9 @@ def similar(
             "Attachments cannot be combined with an ID, --content, --input or --binary"
         )
 
+    if id and (content is not None or input is not None):
+        raise click.UsageError("An ID cannot be combined with --content or --input")
+
     if not id and not content and not input and not resolved_attachments:
         raise click.ClickException("Must provide content or an ID for the comparison")
 
