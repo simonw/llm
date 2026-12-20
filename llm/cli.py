@@ -879,6 +879,7 @@ def prompt(
             raise click.ClickException(
                 "--save cannot be used with {}".format(", ".join(disallowed_options))
             )
+        validate_template_name(save)
         path = template_dir() / f"{save}.yaml"
         to_save = {}
         if model_id:
@@ -2647,6 +2648,7 @@ def templates_show(name):
 @click.argument("name")
 def templates_edit(name):
     "Edit the specified prompt template using the default $EDITOR"
+    validate_template_name(name)
     # First ensure it exists
     path = template_dir() / f"{name}.yaml"
     if not path.exists():
@@ -4236,6 +4238,14 @@ def template_dir():
     path = user_dir() / "templates"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def validate_template_name(name: str) -> None:
+    "Raise ClickException if name cannot be saved as a template file"
+    if any(char in name for char in "/\\:"):
+        raise click.ClickException(
+            f"Invalid template name '{name}' - cannot contain /, \\ or :"
+        )
 
 
 def _cli_database(*args, **kwargs):
