@@ -2766,9 +2766,10 @@ def schemas_list(path, database, queries, full, json_, nl):
                 )
             )
         else:
+            summary = schema_summary(json.loads(row["content"]))
             click.echo(
-                "  summary: |\n    {}".format(
-                    schema_summary(json.loads(row["content"]))
+                "  summary: |\n{}".format(
+                    textwrap.indent(summary, "    ") if summary else "    "
                 )
             )
         click.echo(
