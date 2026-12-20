@@ -56,6 +56,7 @@ The following plugins add new {ref}`tools <tools>` that can be used by models:
 - **[llm-tools-datasette](https://github.com/simonw/llm-tools-datasette)** can run SQL queries against a remote [Datasette](https://datasette.io/) instance.
 - **[llm-tools-exa](https://github.com/daturkel/llm-tools-exa)** by Dan Turkel can perform web searches and question-answering using [exa.ai](https://exa.ai/).
 - **[llm-tools-rag](https://github.com/daturkel/llm-tools-rag)** by Dan Turkel can perform searches over your LLM embedding collections for simple RAG.
+- **[llm-tools-paymos](https://github.com/Paymos-labs/llm-tools-paymos)** adds a Toolbox with [Paymos](https://paymos.io/docs/overview) tools for server time checks, invoice creation/lookup, balance queries, supported asset/network catalog lookup, and offline HMAC-SHA256 webhook signature verification.
 
 (plugin-directory-loaders)=
 ## Fragments and template loaders
