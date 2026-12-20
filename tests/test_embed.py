@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from unittest.mock import ANY
 
 import pytest
@@ -303,6 +304,23 @@ def test_embed_multi(db_factory, with_metadata, batch_size, expected_batches):
     assert all(row["content_hash"] is not None for row in rows)
     # Check batch count
     assert collection.model().batch_count == expected_batches
+
+
+def test_embed_multi_respects_sqlite_variable_limit(db_factory, embed_demo):
+    db = db_factory(sqlite3.connect(":memory:"))
+    db.conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    embed_demo.batch_size = 1000
+    collection = llm.Collection("test", db, model=embed_demo)
+    collection.embed("999", "doc 999")
+    embed_demo.embedded_content.clear()
+    batches_before = embed_demo.batch_count
+
+    entries = ((str(index), f"doc {index}") for index in range(1000))
+    collection.embed_multi(entries, batch_size=1000)
+
+    assert collection.count() == 1000
+    assert embed_demo.batch_count == batches_before + 1
+    assert embed_demo.embedded_content == [f"doc {index}" for index in range(999)]
 
 
 @pytest.mark.parametrize("with_metadata", (False, True))
