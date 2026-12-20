@@ -1607,3 +1607,39 @@ def test_schema_title_removal_walks_keyword_named_schemas(schema_map, field_name
     }
     _remove_titles_recursively(schema)
     assert schema[schema_map][field_name] == {"default": literal}
+
+
+@pytest.mark.asyncio
+async def test_explicit_empty_tools_clears_conversation_tools(mock_model):
+    async_model = llm.get_async_model("echo")
+
+    def demo(value: str) -> str:
+        "Demo tool"
+        return value
+
+    conversation = mock_model.conversation(tools=[demo])
+    assert [t.name for t in conversation.prompt("hello", tools=[]).prompt.tools] == []
+    assert [t.name for t in conversation.chain("hello", tools=[]).prompt.tools] == []
+    # Omitting the argument still inherits the conversation tools
+    assert [t.name for t in conversation.prompt("hello").prompt.tools] == ["demo"]
+
+    # So does an explicit list
+    def other(value: str) -> str:
+        "Other tool"
+        return value
+
+    assert [
+        t.name for t in conversation.prompt("hello", tools=[other]).prompt.tools
+    ] == ["other"]
+
+    async_conversation = async_model.conversation(tools=[demo])
+    assert [
+        t.name
+        for t in (await async_conversation.prompt("hello", tools=[])).prompt.tools
+    ] == []
+    assert [
+        t.name for t in (async_conversation.chain("hello", tools=[])).prompt.tools
+    ] == []
+    assert [
+        t.name for t in (await async_conversation.prompt("hello")).prompt.tools
+    ] == ["demo"]
