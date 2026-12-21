@@ -1625,6 +1625,7 @@ class _BaseResponse:
                 """
                 select * from tool_results
                 where response_id = ?
+                order by id
             """,
                 [row["id"]],
             )
@@ -1672,7 +1673,7 @@ class _BaseResponse:
                 [row["id"]],
             )
         ]
-        # Tool calls
+        # The legacy writer inserted calls in order. Provider IDs are opaque.
         response._tool_calls = [
             ToolCall(
                 name=tool_row["name"],
@@ -1683,7 +1684,7 @@ class _BaseResponse:
                 """
                 select * from tool_calls
                 where response_id = ?
-                order by tool_call_id
+                order by id
             """,
                 [row["id"]],
             )

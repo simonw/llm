@@ -726,6 +726,57 @@ class TestLoadedMessages:
 
 
 class TestLegacyConversations:
+    @pytest.mark.parametrize("async_", [False, True])
+    def test_legacy_tool_order_on_continue(self, db_factory, user_path, async_):
+        from llm.cli import load_conversation
+
+        path = str(user_path / "logs.db")
+        db = db_factory(path)
+        migrate(db)
+        db["conversations"].insert({"id": "c", "name": "First", "model": "echo"})
+        for response_id, prompt, answer in [("r1", "First", ""), ("r2", "", "Done")]:
+            db["responses"].insert(
+                {
+                    "id": response_id,
+                    "conversation_id": "c",
+                    "model": "echo",
+                    "options_json": "{}",
+                    "prompt": prompt,
+                    "response": answer,
+                }
+            )
+        # Legacy log_to_db inserted each batch in the order returned by the model.
+        for call_id, term, output in [
+            ("call_Z", "first", ""),
+            ("call_A", "second", "ok"),
+        ]:
+            tool = {"name": "lookup", "tool_call_id": call_id}
+            db["tool_calls"].insert(
+                dict(tool, response_id="r1", arguments=json.dumps({"term": term}))
+            )
+            db["tool_results"].insert(dict(tool, response_id="r2", output=output))
+
+        # Make a missing ORDER BY visible even on a table scan.
+        db.execute("pragma reverse_unordered_selects = on")
+        response_class = llm.AsyncResponse if async_ else llm.Response
+        restored = response_class.from_row(db, db["responses"].get("r2"))
+        assert [r.tool_call_id for r in restored.prompt.tool_results] == [
+            "call_Z",
+            "call_A",
+        ]
+        db.close()
+        conversation = load_conversation("c", async_=async_, database=path)
+        messages = conversation.prompt("More").prompt.messages
+        calls, results = messages[1:3]
+        assert [(p.tool_call_id, p.arguments["term"]) for p in calls.parts] == [
+            ("call_Z", "first"),
+            ("call_A", "second"),
+        ]
+        assert [(p.tool_call_id, p.output) for p in results.parts] == [
+            ("call_Z", ""),
+            ("call_A", "ok"),
+        ]
+
     def test_continuing_a_conversation_with_no_thread_still_works(
         self, db_factory, user_path
     ):
