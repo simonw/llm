@@ -30,6 +30,27 @@ def test_schema_listing_includes_new_turns(db_factory, mock_model, tmp_path, out
         assert "1 time, most recently" in result.output
 
 
+@pytest.mark.parametrize(
+    "query, match, other",
+    [("user_id", "USER_ID", "userXid"), ("50%", "50%", "500"), ("wow!", "wow!", "wow")],
+)
+def test_schema_query_literal(db_factory, mock_model, tmp_path, query, match, other):
+    path = tmp_path / "logs.db"
+    store = LogStore(db_factory(path))
+    for name in (match, other):
+        schema = {"type": "object", "properties": {name: {"type": "string"}}}
+        mock_model.enqueue([json.dumps({name: "Ada"})])
+        store.log(mock_model.prompt("name", schema=schema))
+
+    result = CliRunner().invoke(
+        cli, ["schemas", "list", "-d", str(path), "--json", "-q", query]
+    )
+    assert result.exit_code == 0, result.output
+    assert [
+        list(row["content"]["properties"]) for row in json.loads(result.output)
+    ] == [[match]]
+
+
 def test_schema_usage_combines_legacy_rows_without_double_counting(
     db_factory, mock_model, tmp_path
 ):
