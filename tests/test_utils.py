@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import click
 import pytest
+from pydantic import BaseModel
 
 import llm.utils
 from llm import Toolbox, get_key
@@ -682,3 +683,71 @@ def test_schema_summary_boolean_array_items(allowed):
         "properties": {"values": {"type": "array", "items": allowed}},
     }
     assert llm.utils.schema_summary(schema) == "{values: []}"
+
+
+def test_schema_summary_nested_pydantic_models():
+    class Owner(BaseModel):
+        name: str
+        email: str | None
+
+    class Dog(BaseModel):
+        name: str
+        owner: Owner
+        previous_owner: Owner | None
+        friends: list[Owner]
+        tags: list[str] | None
+
+    assert llm.utils.schema_summary(Dog.model_json_schema()) == (
+        "{name, owner: {name, email}, previous_owner: {name, email}, "
+        "friends: [{name, email}], tags: []}"
+    )
+
+
+def test_schema_summary_recursive_refs():
+    # Pydantic uses a top-level $ref for models that refer to themselves
+    schema = {
+        "$defs": {
+            "Node": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "parent": {"anyOf": [{"$ref": "#/$defs/Node"}, {"type": "null"}]},
+                    "children": {
+                        "type": "array",
+                        "items": {"$ref": "#/$defs/Node"},
+                    },
+                },
+            }
+        },
+        "$ref": "#/$defs/Node",
+    }
+    assert llm.utils.schema_summary(schema) == "{name, parent, children: []}"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"$ref": "#/$defs/Missing"},
+        {"$ref": "https://example.com/schema.json"},
+        {"$ref": "#/properties/value"},
+        # More than one possible structure
+        {
+            "anyOf": [
+                {"type": "object", "properties": {"a": {}}},
+                {"type": "object", "properties": {"b": {}}},
+            ]
+        },
+    ],
+)
+def test_schema_summary_unresolved_property_shows_name(value):
+    schema = {"type": "object", "properties": {"value": value}}
+    assert llm.utils.schema_summary(schema) == "{value}"
+
+
+def test_schema_summary_escaped_ref():
+    schema = {
+        "$defs": {"a/b~c": {"type": "object", "properties": {"id": {}}}},
+        "type": "object",
+        "properties": {"value": {"$ref": "#/$defs/a~1b~0c"}},
+    }
+    assert llm.utils.schema_summary(schema) == "{value: {id}}"
