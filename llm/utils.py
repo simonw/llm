@@ -350,6 +350,38 @@ def resolve_schema_input(db, schema_input, load_template):
         raise click.BadParameter("Invalid schema")
 
 
+def _resolve_schema(
+    schema: Any, root: dict, seen: frozenset[str]
+) -> tuple[Any, frozenset[str]]:
+    """
+    Follow local $ref pointers and unwrap optional values, as used by Pydantic
+    for nested models. Returns the resolved schema and the refs followed so far.
+
+    Recursive or unresolvable references resolve to an empty schema.
+    """
+    while isinstance(schema, dict) and "type" not in schema:
+        ref = schema.get("$ref")
+        if isinstance(ref, str):
+            if ref in seen or not ref.startswith("#"):
+                return {}, seen
+            seen = seen | {ref}
+            schema = root
+            for token in ref[1:].split("/")[1:]:
+                token = token.replace("~1", "/").replace("~0", "~")
+                if not isinstance(schema, dict) or token not in schema:
+                    return {}, seen
+                schema = schema[token]
+            continue
+        # Optional[X] is {"anyOf": [X, {"type": "null"}]}
+        options = [
+            option for option in schema.get("anyOf", []) if option != {"type": "null"}
+        ]
+        if len(options) != 1:
+            break
+        schema = options[0]
+    return schema, seen
+
+
 def schema_summary(schema: dict) -> str:
     """
     Extract property names from a JSON schema and format them in a
@@ -361,16 +393,21 @@ def schema_summary(schema: dict) -> str:
     Returns:
         str: A human-friendly summary of the schema structure
     """
+    return _schema_summary(schema, schema, frozenset())
+
+
+def _schema_summary(schema: Any, root: dict, seen: frozenset[str]) -> str:
+    schema, seen = _resolve_schema(schema, root, seen)
     if not schema or not isinstance(schema, dict):
         return ""
 
     schema_type = schema.get("type", "")
 
     if schema_type == "object":
-        props = schema.get("properties", {})
         prop_summaries = []
 
-        for name, prop_schema in props.items():
+        for name, prop_schema in schema.get("properties", {}).items():
+            prop_schema, prop_seen = _resolve_schema(prop_schema, root, seen)
             if isinstance(prop_schema, bool):
                 prop_summaries.append(name)
                 continue
@@ -378,10 +415,10 @@ def schema_summary(schema: dict) -> str:
 
             if prop_type == "array":
                 items = prop_schema.get("items", {})
-                items_summary = schema_summary(items)
+                items_summary = _schema_summary(items, root, prop_seen)
                 prop_summaries.append(f"{name}: [{items_summary}]")
             elif prop_type == "object":
-                nested_summary = schema_summary(prop_schema)
+                nested_summary = _schema_summary(prop_schema, root, prop_seen)
                 prop_summaries.append(f"{name}: {nested_summary}")
             else:
                 prop_summaries.append(name)
@@ -389,8 +426,7 @@ def schema_summary(schema: dict) -> str:
         return "{" + ", ".join(prop_summaries) + "}"
 
     elif schema_type == "array":
-        items = schema.get("items", {})
-        return schema_summary(items)
+        return _schema_summary(schema.get("items", {}), root, seen)
 
     return ""
 
