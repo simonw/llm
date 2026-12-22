@@ -63,3 +63,32 @@ def test_schema_usage_combines_legacy_rows_without_double_counting(
             "times_used": 3,
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("queries", "matching", "others"),
+    [
+        (["USER_ID"], "user_id", ["userXid"]),
+        (["50%"], "50%", ["500"]),
+        (["x!_"], "x!_", ["x!a"]),
+        (["_", "done!"], "is_done!", ["is_done", "is-done!"]),
+    ],
+)
+def test_schema_query_matches_literal_substrings(
+    db_factory, mock_model, tmp_path, queries, matching, others
+):
+    path = tmp_path / "logs.db"
+    store = LogStore(db_factory(path))
+    for name in (matching, *others):
+        schema = {"type": "object", "properties": {name: {"type": "string"}}}
+        mock_model.enqueue([json.dumps({name: "value"})])
+        store.log(mock_model.prompt("find fields", schema=schema))
+
+    args = ["schemas", "list", "-d", str(path), "--json"]
+    for query in queries:
+        args.extend(["-q", query])
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    assert [
+        list(row["content"]["properties"]) for row in json.loads(result.output)
+    ] == [[matching]]
