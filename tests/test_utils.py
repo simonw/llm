@@ -446,6 +446,15 @@ def test_maybe_fenced_code(content: str, expected_fenced: bool):
         assert result == content
 
 
+@pytest.mark.parametrize("ending", ["", "\n", "\n\n", "\r\n"])
+def test_maybe_fenced_code_preserves_whitespace(ending):
+    content = (
+        "    first = 1\n    second = 2\n    total = first + second\n    print(total)  "
+    )
+    expected = content + (ending or "\n")
+    assert maybe_fenced_code(content + ending) == f"\n```\n{expected}```"
+
+
 @pytest.mark.parametrize(
     "content,backtick_count",
     [

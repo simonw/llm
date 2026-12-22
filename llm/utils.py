@@ -607,15 +607,10 @@ def maybe_fenced_code(content: str) -> str:
         num_backticks = 3
         while "`" * num_backticks in content:
             num_backticks += 1
-        # Add backticks
-        content = (
-            "\n"
-            + "`" * num_backticks
-            + "\n"
-            + content.strip()
-            + "\n"
-            + "`" * num_backticks
-        )
+        fence = "`" * num_backticks
+        if not content.endswith("\n"):
+            content += "\n"
+        return f"\n{fence}\n{content}{fence}"
     return content
 
 
