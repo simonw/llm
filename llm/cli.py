@@ -2894,6 +2894,7 @@ def tools_list(tool_defs, json_, model_id, python_tools) -> None:
         return methods
 
     toolbox_specs: dict[int, str] = {}
+    configured_toolboxes: list[tuple[str, Toolbox]] = []
     tools: dict[str, Tool | Toolbox | ServerSideTool | type[Toolbox]] = {}
     if tool_defs:
         gathered = _gather_tools(tool_defs, python_tools)
@@ -2901,9 +2902,12 @@ def tools_list(tool_defs, json_, model_id, python_tools) -> None:
         specs = [None] * (len(gathered) - len(tool_defs)) + list(tool_defs)
         for spec, gathered_tool in zip(specs, gathered):
             name = gathered_tool.name or gathered_tool.__class__.__name__
-            tools[name] = gathered_tool
             if spec is not None and isinstance(gathered_tool, Toolbox):
+                # Different instances of the same class can expose different tools.
+                configured_toolboxes.append((name, gathered_tool))
                 toolbox_specs[id(gathered_tool)] = spec
+            else:
+                tools[name] = gathered_tool
     else:
         tools.update(get_tools())
         if python_tools:
@@ -2915,7 +2919,8 @@ def tools_list(tool_defs, json_, model_id, python_tools) -> None:
     output_toolboxes = []
     tool_objects = []
     toolbox_infos = []
-    for name, tool in sorted(tools.items()):
+    entries = [*tools.items(), *configured_toolboxes]
+    for name, tool in sorted(entries, key=lambda item: item[0]):
         if isinstance(tool, Tool):
             tool_objects.append(tool)
             output_tools.append(
