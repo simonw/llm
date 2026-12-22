@@ -1021,6 +1021,32 @@ def test_tools_list_dynamic_toolbox():
         plugins.pm.unregister(name="DynamicToolboxPlugin")
 
 
+def test_tools_list_multiple_instances_of_the_same_toolbox():
+    runner = CliRunner()
+    specs = [
+        'Discovery(source="one", prefix="a_")',
+        'Discovery(source="two", prefix="b_")',
+    ]
+    try:
+        plugins.pm.register(DynamicToolboxPlugin(), name="DynamicToolboxPlugin")
+
+        result = runner.invoke(cli.cli, ["tools", *specs])
+        assert result.exit_code == 0
+        assert f"{specs[0]}:\n\n  a_greet(" in result.output
+        assert f"{specs[1]}:\n\n  b_greet(" in result.output
+
+        result = runner.invoke(cli.cli, ["tools", *specs, "--json"])
+        assert result.exit_code == 0
+        toolboxes = json.loads(result.output)["toolboxes"]
+        assert [box["name"] for box in toolboxes] == ["Discovery", "Discovery"]
+        assert [[t["name"] for t in box["tools"]] for box in toolboxes] == [
+            ["a_greet"],
+            ["b_greet"],
+        ]
+    finally:
+        plugins.pm.unregister(name="DynamicToolboxPlugin")
+
+
 def test_tools_list_prepare_toolbox():
     # Toolboxes that discover their tools in prepare() are dynamic too
     runner = CliRunner()
