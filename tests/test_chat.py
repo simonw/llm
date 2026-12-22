@@ -477,3 +477,20 @@ def test_chat_fragments(tmpdir):
     ).output
     assert '"prompt": "one' in output
     assert '"prompt": "two"' in output
+
+
+def test_chat_missing_fragment_does_not_end_chat(tmpdir):
+    path = str(tmpdir / "frag.txt")
+    with open(path, "w") as fp:
+        fp.write("one")
+    runner = CliRunner()
+    result = runner.invoke(
+        llm.cli.cli,
+        ["chat", "-m", "echo", "-f", path],
+        input="!fragment missing\nhi\n!multi\nkept\n!fragment missing\n!end\nquit\n",
+    )
+    assert result.exit_code == 0
+    assert result.output.count("Error: Fragment 'missing' not found") == 2
+    # -f is still sent after the failed line, and !multi keeps earlier lines
+    assert '"prompt": "one\\nhi"' in result.output
+    assert '"prompt": "kept"' in result.output

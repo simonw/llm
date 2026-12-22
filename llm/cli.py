@@ -201,7 +201,13 @@ def _run_chat(
                 continue
             prompt = edited_prompt.strip()
         if db is not None and prompt.strip().startswith("!fragment "):
-            prompt, fragments, attachments = process_fragments_in_chat(db, prompt)
+            try:
+                prompt, fragments, attachments = process_fragments_in_chat(db, prompt)
+            except click.ClickException as ex:
+                ex.show()
+                # Keep the -f/-a values for the next message
+                argument_fragments, argument_attachments = fragments, attachments
+                continue
 
         if in_multi:
             if prompt.strip() == end_token:
