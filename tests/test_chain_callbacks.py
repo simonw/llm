@@ -182,3 +182,29 @@ def test_execute_tool_calls_uses_conversation_callbacks(async_):
         "Cancelled: blocked by policy",
         "read readme.md",
     ]
+
+
+@pytest.mark.parametrize("async_", (False, True))
+def test_chain_responses_cached_after_completion(async_):
+    # https://github.com/simonw/llm/issues/2055
+    if async_:
+        model = llm.get_async_model("echo")
+        chain = model.chain("hi")
+
+        async def run():
+            first = [response async for response in chain.responses()]
+            second = [response async for response in chain.responses()]
+            return first, second, await chain.text(), await chain.text()
+
+        first, second, text1, text2 = asyncio.run(run())
+    else:
+        model = llm.get_model("echo")
+        chain = model.chain("hi")
+        first = list(chain.responses())
+        second = list(chain.responses())
+        text1 = chain.text()
+        text2 = chain.text()
+    assert first == second
+    assert all(a is b for a, b in zip(first, second))
+    assert text1 == text2
+    assert text1
