@@ -3508,10 +3508,10 @@ def embed(
             # Read from stdin
             input_source = sys.stdin.buffer if binary else sys.stdin
             content = input_source.read()
+        elif binary:
+            content = pathlib.Path(input).read_bytes()
         else:
-            mode = "rb" if binary else "r"
-            with open(input, mode) as f:
-                content = f.read()
+            content = _read_text_file(pathlib.Path(input))
 
     if not content:
         raise click.ClickException("No content provided")
@@ -3933,10 +3933,10 @@ def similar(
                 # Read from stdin
                 input_source = sys.stdin.buffer if binary else sys.stdin
                 content = input_source.read()
+            elif binary:
+                content = pathlib.Path(input).read_bytes()
             else:
-                mode = "rb" if binary else "r"
-                with open(input, mode) as f:
-                    content = f.read()
+                content = _read_text_file(pathlib.Path(input))
         if not content:
             raise click.ClickException("No content provided")
         try:

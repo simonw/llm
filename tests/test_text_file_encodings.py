@@ -65,3 +65,29 @@ def test_functions_file_with_non_ascii_is_read_as_utf8(
         catch_exceptions=False,
     )
     assert result.exit_code == 0, result.output
+
+
+def test_embed_input_file_with_non_ascii_is_read_as_utf8(
+    tmp_path, user_path, embed_demo, non_utf8_locale
+):
+    input_path = tmp_path / "content.txt"
+    input_path.write_text("这是一个中文片段", "utf-8")
+    result = CliRunner().invoke(
+        cli,
+        ["embed", "-m", "embed-demo", "-i", str(input_path)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert embed_demo.embedded_content == ["这是一个中文片段"]
+
+
+def test_similar_input_file_with_non_ascii_is_read_as_utf8(
+    tmp_path, user_path_with_embeddings, embed_demo, non_utf8_locale
+):
+    input_path = tmp_path / "content.txt"
+    input_path.write_text("这是一个中文片段", "utf-8")
+    result = CliRunner().invoke(
+        cli, ["similar", "demo", "-i", str(input_path)], catch_exceptions=False
+    )
+    assert result.exit_code == 0, result.output
+    assert embed_demo.embedded_content[-1] == "这是一个中文片段"
