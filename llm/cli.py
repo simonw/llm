@@ -2726,9 +2726,15 @@ def schemas_list(path, database, queries, full, json_, nl):
     params = []
     where_sql = ""
     if queries:
-        where_bits = ["schemas.content like ?" for _ in queries]
+        where_bits = ["schemas.content like ? escape '\\'" for _ in queries]
         where_sql += " where {}".format(" and ".join(where_bits))
-        params.extend(f"%{q}%" for q in queries)
+        for q in queries:
+            escaped = (
+                q.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            params.append(f"%{escaped}%")
 
     sql = f"""
     with schema_uses as (
