@@ -2220,6 +2220,8 @@ class Response(_BaseResponse):
 class AsyncResponse(_BaseResponse):
     "Async response from a model."
 
+    _stream_cancelled = False
+
     model: "AsyncModel"
     conversation: Optional["AsyncConversation"] = None
 
@@ -2620,6 +2622,16 @@ class AsyncResponse(_BaseResponse):
             else:
                 raise ValueError("self.model must be an AsyncModel or AsyncKeyModel")
 
+    async def _next_async_chunk(self):
+        # An exhausted generator after cancellation is not a completed response.
+        if self._stream_cancelled:
+            raise RuntimeError("Response stream was cancelled before completion")
+        try:
+            return await self._generator.__anext__()
+        except asyncio.CancelledError:
+            self._stream_cancelled = True
+            raise
+
     async def _async_finalize(self):
         if self.conversation:
             self.conversation._record_response(self)
@@ -2640,7 +2652,7 @@ class AsyncResponse(_BaseResponse):
         # we find a text chunk or the generator is exhausted.
         while True:
             try:
-                chunk = await self._generator.__anext__()
+                chunk = await self._next_async_chunk()
             except StopAsyncIteration:
                 await self._async_finalize()
                 raise
@@ -2662,13 +2674,16 @@ class AsyncResponse(_BaseResponse):
         try:
             while True:
                 try:
-                    chunk = await self._generator.__anext__()
+                    chunk = await self._next_async_chunk()
                 except StopAsyncIteration:
                     await self._async_finalize()
                     return
                 assert chunk is not None
                 self._process_chunk(chunk)
                 yield self._stream_events[-1]
+        except GeneratorExit:
+            self._stream_cancelled = True
+            raise
         finally:
             if not self._done:
                 await self._generator.aclose()
