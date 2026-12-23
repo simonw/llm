@@ -1,4 +1,5 @@
 import ast
+import io
 import json
 import os
 import pathlib
@@ -1097,3 +1098,21 @@ def test_all_third_party_imports_are_declared():
         "these modules are imported by llm/ but are not declared in "
         "pyproject.toml dependencies: " + ", ".join(sorted(undeclared))
     )
+
+
+@pytest.mark.parametrize("platform", ("win32", "linux"))
+def test_utf8_output_on_windows(monkeypatch, platform):
+    # Redirected output on Windows uses the legacy code page before Python 3.15
+    from llm.cli import _use_utf8_output_on_windows
+
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    _use_utf8_output_on_windows()
+    if platform == "win32":
+        assert stdout.encoding == "utf-8"
+        stdout.write("café ☕")
+        stdout.flush()
+        assert stdout.buffer.getvalue() == "café ☕".encode()
+    else:
+        assert stdout.encoding == "cp1252"
