@@ -4215,14 +4215,11 @@ def options_clear(model, key):
         # Use as-is if not found
         model_id = model
 
-    cleared_keys = []
-    if not key:
-        cleared_keys = list(get_model_options(model_id).keys())
-        for key_ in cleared_keys:
-            clear_model_option(model_id, key_)
-    else:
-        cleared_keys.append(key)
-        clear_model_option(model_id, key)
+    cleared_keys = [
+        name for name in get_model_options(model_id) if key is None or name == key
+    ]
+    for name in cleared_keys:
+        clear_model_option(model_id, name)
     if cleared_keys:
         if len(cleared_keys) == 1:
             click.echo(f"Cleared option '{cleared_keys[0]}' for model {model_id}")
