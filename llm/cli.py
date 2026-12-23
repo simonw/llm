@@ -371,7 +371,8 @@ def resolve_attachment(value):
     if "://" in value:
         # Confirm URL exists and try to guess type
         try:
-            response = httpx2.head(value)
+            with httpx2.Client(follow_redirects=True, max_redirects=3) as client:
+                response = client.head(value)
             response.raise_for_status()
             mimetype = response.headers.get("content-type")
         except httpx2.HTTPError as ex:

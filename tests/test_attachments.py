@@ -223,6 +223,62 @@ def test_attachment_resolve_type_limits_redirects(httpx2_mock):
     assert len(httpx2_mock.get_requests()) == 4
 
 
+def test_cli_attachment_url_follows_redirects(httpx2_mock, mock_model):
+    httpx2_mock.add_response(
+        method="HEAD",
+        url="https://example.com/redirected.png",
+        status_code=302,
+        headers={"Location": "https://example.com/actual.png"},
+    )
+    httpx2_mock.add_response(
+        method="HEAD",
+        url="https://example.com/actual.png",
+        headers={"content-type": "image/png"},
+    )
+    mock_model.enqueue(["one red pixel"])
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "prompt",
+            "-m",
+            "mock",
+            "describe",
+            "-a",
+            "https://example.com/redirected.png",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert mock_model.history[0][0].attachments == [
+        llm.Attachment(
+            type="image/png",
+            path=None,
+            url="https://example.com/redirected.png",
+            content=None,
+            _id=ANY,
+        )
+    ]
+
+
+def test_cli_attachment_url_limits_redirects(httpx2_mock, mock_model):
+    for redirect in range(4):
+        httpx2_mock.add_response(
+            method="HEAD",
+            url=f"https://example.com/redirect-{redirect}",
+            status_code=302,
+            headers={"Location": f"https://example.com/redirect-{redirect + 1}"},
+        )
+    result = CliRunner().invoke(
+        cli.cli,
+        ["prompt", "-m", "mock", "describe", "-a", "https://example.com/redirect-0"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 2
+    assert "Invalid value for '-a' / '--attachment'" in result.output
+    assert mock_model.history == []
+    assert len(httpx2_mock.get_requests()) == 4
+
+
 UNSUPPORTED_ATTACHMENT_CASES = (
     ((), "This model does not support attachments"),
     (
