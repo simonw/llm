@@ -63,3 +63,39 @@ def test_schema_usage_combines_legacy_rows_without_double_counting(
             "times_used": 3,
         }
     ]
+
+
+def test_schema_listing_treats_like_wildcards_as_literals(
+    db_factory, mock_model, tmp_path
+):
+    path = tmp_path / "logs.db"
+    store = LogStore(db_factory(path))
+    schemas = [
+        {"type": "object", "properties": {"a_b": {"type": "string"}}},
+        {"type": "object", "properties": {"axb": {"type": "string"}}},
+        {"type": "object", "properties": {"100%": {"type": "string"}}},
+        {"type": "object", "properties": {"100x": {"type": "string"}}},
+    ]
+    schema_ids = []
+    for schema in schemas:
+        mock_model.enqueue(["{}"])
+        store.log(mock_model.prompt("name", schema=schema))
+        schema_ids.append(
+            next(
+                row["id"]
+                for row in store.db["schemas"].rows
+                if json.loads(row["content"]) == schema
+            )
+        )
+
+    for query, expected_id, unexpected_id in (
+        ("a_b", schema_ids[0], schema_ids[1]),
+        ("100%", schema_ids[2], schema_ids[3]),
+    ):
+        result = CliRunner().invoke(
+            cli, ["schemas", "list", "-d", str(path), "--json", "-q", query]
+        )
+        assert result.exit_code == 0, result.output
+        returned_ids = {row["id"] for row in json.loads(result.output)}
+        assert returned_ids == {expected_id}
+        assert unexpected_id not in returned_ids
