@@ -3761,7 +3761,8 @@ def embed_multi(
                             try:
                                 content = path.read_text(encoding=encoding)
                                 break
-                            except UnicodeDecodeError:
+                            except UnicodeError:
+                                # A missing UTF-16 BOM raises a plain UnicodeError.
                                 continue
                     if content is None:
                         # Log to stderr

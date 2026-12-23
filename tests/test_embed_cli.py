@@ -948,6 +948,7 @@ def test_embed_multi_files_encoding(
         (["ascii", "utf-8", "latin-1"], "Café".encode(), "Café"),
         ([], "Café".encode("latin-1"), "Café"),
         (["utf-16", "latin-1"], "雪".encode("utf-16"), "雪"),
+        (["utf-16", "utf-8"], b"hello world!", "hello world!"),
     ),
 )
 def test_embed_multi_files_first_successful_encoding(
