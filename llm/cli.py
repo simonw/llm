@@ -4477,9 +4477,10 @@ def _tools_from_code(code_or_path: str) -> list[Tool]:
         exec(code_or_path, namespace)  # noqa: S102
     except SyntaxError as ex:
         raise click.ClickException(f"Error in --functions definition: {ex}")
-    # Register all callables in the locals dict:
+    # Register routines (functions, builtins) rather than every callable, so
+    # imported classes and typing constructs are not mistaken for tools:
     for name, value in namespace.items():
-        if callable(value) and not name.startswith("_"):
+        if inspect.isroutine(value) and not name.startswith("_"):
             tools.append(Tool.function(value))
     return tools
 
