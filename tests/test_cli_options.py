@@ -129,6 +129,19 @@ def test_model_options_clear(user_path):
     assert data == {"gpt-4o": {"temperature": 0.7}}
 
 
+@pytest.mark.parametrize("key", ["", "top_p"])
+def test_clear_unset_model_option(user_path, key):
+    path = user_path / "model_options.json"
+    original = '{"gpt-4o": {"temperature": 0.7}}'
+    path.write_text(original, "utf-8")
+
+    result = CliRunner().invoke(cli, ["models", "options", "clear", "gpt-4o", key])
+
+    assert result.exit_code == 0
+    assert "Cleared" not in result.output
+    assert path.read_text("utf-8") == original
+
+
 def test_prompt_uses_model_options(user_path):
     path = user_path / "model_options.json"
     path.write_text("{}", "utf-8")
