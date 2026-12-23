@@ -236,3 +236,24 @@ def test_fragment_url_user_agent(mocked_openai_chat, user_path):
     llm_version = version("llm")
     expected_user_agent = f"llm/{llm_version} (https://llm.datasette.io/)"
     assert fragment_request.headers["User-Agent"] == expected_user_agent
+
+
+@pytest.mark.parametrize(
+    "contents,exit_code,output",
+    [
+        (["one", "two"], 0, "one\ntwo\n"),
+        ([], 1, "Error: No fragments found for 'docs:example'\n"),
+    ],
+)
+def test_fragments_show_loader_results(user_path, contents, exit_code, output):
+    from llm import Fragment
+
+    def loader(argument):
+        return [Fragment(content) for content in contents]
+
+    with mock.patch("llm.cli.get_fragment_loaders", return_value={"docs": loader}):
+        result = CliRunner().invoke(
+            cli, ["fragments", "show", "docs:example"], catch_exceptions=False
+        )
+    assert result.exit_code == exit_code
+    assert result.output == output

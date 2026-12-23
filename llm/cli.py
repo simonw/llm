@@ -3249,10 +3249,13 @@ def fragments_show(alias_or_hash):
     db = _cli_database(logs_db_path())
     migrate(db)
     try:
-        resolved = resolve_fragments(db, [alias_or_hash])[0]
+        resolved = resolve_fragments(db, [alias_or_hash])
     except FragmentNotFound as ex:
         raise click.ClickException(str(ex))
-    click.echo(resolved)
+    if not resolved:
+        raise click.ClickException(f"No fragments found for '{alias_or_hash}'")
+    for fragment in resolved:
+        click.echo(fragment)
 
 
 @fragments.command(name="remove")
