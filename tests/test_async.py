@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 import llm
@@ -60,3 +62,39 @@ async def test_async_conversation(async_mock_model):
     response2 = await conversation.prompt("hi").text()
     assert response1 == "one"
     assert response2 == "two"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["cancel_text", "cancel_events", "close_events"])
+async def test_cancelled_response_cannot_finish_on_later_read(mode):
+    waiting = asyncio.Event()
+
+    class SlowModel(llm.AsyncModel):
+        model_id = "slow"
+
+        async def execute(self, prompt, stream, response, conversation):
+            yield "partial"
+            waiting.set()
+            await asyncio.Event().wait()
+
+    conversation = SlowModel().conversation()
+    response = conversation.prompt("hello")
+    completed = []
+    await response.on_done(completed.append)
+    chunks = aiter(response) if mode == "cancel_text" else response.astream_events()
+    await anext(chunks)
+    if mode == "close_events":
+        await chunks.aclose()
+    else:
+        read = asyncio.create_task(anext(chunks))
+        await asyncio.wait_for(waiting.wait(), timeout=2)
+        read.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await read
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        await response.usage()
+    with pytest.raises(RuntimeError, match="cancelled"):
+        await response.text()
+    assert not completed
+    assert not conversation.responses
