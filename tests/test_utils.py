@@ -317,6 +317,23 @@ def test_schema_dsl_duplicate_field_name():
     assert str(ex.value) == "Invalid schema DSL: duplicate field name 'name'"
 
 
+@pytest.mark.parametrize(
+    ("schema", "field_name", "extra"),
+    (
+        ("name, age int active bool", "age", "active bool"),
+        ("title str summary", "title", "summary"),
+        ("count int extra: a description", "count", "extra"),
+    ),
+)
+def test_schema_dsl_unexpected_trailing_tokens(schema, field_name, extra):
+    with pytest.raises(ValueError) as ex:
+        schema_dsl(schema)
+    assert str(ex.value) == (
+        f"Invalid schema DSL: unexpected tokens {extra!r} "
+        f"for field {field_name!r} (missing comma or newline?)"
+    )
+
+
 def test_resolve_schema_input_invalid_dsl_raises_bad_parameter():
     with pytest.raises(click.BadParameter) as ex:
         resolve_schema_input(None, "name, age badtype", load_template=None)

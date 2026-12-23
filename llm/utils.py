@@ -447,6 +447,12 @@ def schema_dsl(schema_dsl: str, multi: bool = False) -> dict[str, Any]:
 
         # If type is specified, use it
         if len(field_parts) > 1:
+            if len(field_parts) > 2:
+                extra = " ".join(field_parts[2:])
+                raise ValueError(
+                    f"Invalid schema DSL: unexpected tokens {extra!r} "
+                    f"for field {field_name!r} (missing comma or newline?)"
+                )
             type_indicator = field_parts[1].strip()
             try:
                 field_type = type_mapping[type_indicator]
