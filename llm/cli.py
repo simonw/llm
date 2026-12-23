@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import codecs
 import inspect
 import io
 import json
@@ -592,6 +593,22 @@ def cli():
 
         llm prompt --help
     """
+    _use_utf8_output_on_windows()
+
+
+def _use_utf8_output_on_windows():
+    # Before Python 3.15, output redirected to a file or pipe on Windows uses
+    # the legacy code page (e.g. cp1252), which can't encode most non-ASCII
+    # text, so `llm logs > out.md` would crash on an emoji. Write UTF-8
+    # instead, the default from Python 3.15 (PEP 686).
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        encoding = getattr(stream, "encoding", None)
+        if encoding and codecs.lookup(encoding).name != "utf-8":
+            reconfigure = getattr(stream, "reconfigure", None)
+            if reconfigure is not None:
+                reconfigure(encoding="utf-8")
 
 
 @cli.command(name="prompt")
