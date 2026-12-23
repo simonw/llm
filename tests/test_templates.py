@@ -645,3 +645,16 @@ def test_templates_edit_invalid_yaml(templates_path, monkeypatch):
     result = runner.invoke(cli, ["templates", "edit", "broken"])
     assert result.exit_code == 1
     assert result.output.startswith("Error: Invalid YAML: ")
+
+
+def test_save_template_preserves_unicode(templates_path):
+    system = "Réponds en français — 日本語"
+    result = CliRunner().invoke(
+        cli, ["--system", system, "--save", "unicode-template"]
+    )
+    assert result.exit_code == 0, result.output
+    path = templates_path / "unicode-template.yaml"
+    text = path.read_text("utf-8")
+    assert "Réponds en français — 日本語" in text
+    assert "\\x" not in text
+    assert yaml.safe_load(text)["system"] == system
