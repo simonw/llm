@@ -763,6 +763,33 @@ def test_functions_tool_locals():
     assert result.exit_code == 0
 
 
+def test_functions_tool_ignores_imported_classes():
+    # https://github.com/simonw/llm/issues/2056
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.cli,
+        [
+            "tools",
+            "list",
+            "--json",
+            "--functions",
+            "from typing import Literal, Optional\nfrom pathlib import Path\n\n"
+            "def shout(text: str) -> str:\n"
+            "    \"Uppercase text\"\n"
+            "    return text.upper()\n",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    import json
+
+    names = {tool["name"] for tool in json.loads(result.output)}
+    assert "shout" in names
+    assert "Path" not in names
+    assert "Literal" not in names
+    assert "Optional" not in names
+
+
 def test_default_tool_llm_time():
     runner = CliRunner()
     result = runner.invoke(
