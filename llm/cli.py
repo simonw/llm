@@ -35,6 +35,7 @@ from llm import (
     Collection,
     Conversation,
     Fragment,
+    InvalidAliasesError,
     KeyModel,
     Response,
     ServerSideTool,
@@ -560,8 +561,16 @@ def tool_options(fn):
     return fn
 
 
+class LLMGroup(DefaultGroup):
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except InvalidAliasesError as ex:
+            raise click.ClickException(str(ex)) from ex
+
+
 @click.group(
-    cls=DefaultGroup,
+    cls=LLMGroup,
     default="prompt",
     default_if_no_args=True,
     context_settings={"help_option_names": ["-h", "--help"]},
