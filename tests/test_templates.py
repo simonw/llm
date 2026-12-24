@@ -645,3 +645,18 @@ def test_templates_edit_invalid_yaml(templates_path, monkeypatch):
     result = runner.invoke(cli, ["templates", "edit", "broken"])
     assert result.exit_code == 1
     assert result.output.startswith("Error: Invalid YAML: ")
+
+
+@pytest.mark.parametrize("command", ["prompt", "chat"])
+@pytest.mark.parametrize("field", ["prompt", "system"])
+def test_invalid_template_placeholder(templates_path, command, field):
+    (templates_path / "price.yaml").write_text(f"{field}: 'Price is $5'", "utf-8")
+    result = CliRunner().invoke(
+        cli,
+        [command, "-m", "mock", "-t", "price"],
+        input="hello\nquit\n",
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 1
+    assert "Invalid placeholder" in result.output
+    assert "$$" in result.output

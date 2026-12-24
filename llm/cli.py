@@ -445,6 +445,10 @@ def _apply_template(template, prompt, params, system):
         template_prompt, template_system = template.evaluate(input_, params)
     except Template.MissingVariables as ex:
         raise click.ClickException(str(ex))
+    except ValueError as ex:
+        raise click.ClickException(
+            f"Template '{template.name}': {ex}. Use $$ for a literal $."
+        ) from ex
     if template_system and not system:
         system = template_system
     if template_prompt:
