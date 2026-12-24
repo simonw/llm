@@ -358,6 +358,8 @@ llm embed-multi media \
 
 The ID for a local attachment is its basename, a URL attachment uses the full URL, and a standard-input attachment uses its content hash. `--prefix` can be used to prepend a string to those IDs. Typed attachments cannot be combined with an input file, `--sql`, `--files`, `--format`, `--encoding`, or `--binary` in the same invocation.
 
+If two different files have the same basename, such as `a/photo.jpg` and `b/photo.jpg`, `llm embed-multi` rejects the command before embedding either file. To store both, run separate commands with different `--prefix` values.
+
 (embeddings-cli-similar)=
 ## llm similar
 
