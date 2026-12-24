@@ -665,6 +665,41 @@ def test_embed_multi_typed_attachments(db_factory, monkeypatch, embed_demo, tmp_
     ]
 
 
+def test_embed_multi_rejects_different_attachments_with_same_name(
+    monkeypatch, embed_demo, tmp_path
+):
+    captured = capture_typed_attachments(monkeypatch, embed_demo)
+    db_path = tmp_path / "embeddings.db"
+    first = tmp_path / "photo.png"
+    second = tmp_path / "other" / "photo.png"
+    second.parent.mkdir()
+    first.write_bytes(TINY_PNG)
+    second.write_bytes(b"another image")
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "embed-multi",
+            "media",
+            "-d",
+            str(db_path),
+            "-m",
+            "embed-demo",
+            "-a",
+            str(first),
+            "--at",
+            str(second),
+            "image/png",
+        ],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 2
+    assert "photo.png" in result.output
+    assert not captured
+    assert not db_path.exists()
+
+
 @pytest.mark.parametrize(
     "extra_args,expected_error",
     (

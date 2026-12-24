@@ -3679,6 +3679,17 @@ def embed_multi(
         )
     if resolved_attachments and encodings:
         raise click.UsageError("Attachments cannot be combined with --encoding")
+    # Local attachments use their basename as the embedding ID.
+    paths_by_name: dict[str, str] = {}
+    for attachment in resolved_attachments:
+        if attachment.path:
+            name = pathlib.Path(attachment.path).name
+            if name in paths_by_name and paths_by_name[name] != attachment.path:
+                raise click.UsageError(
+                    f"Multiple files named {name!r} would use the same embedding ID. "
+                    "Rename one or use separate commands with different --prefix values."
+                )
+            paths_by_name[name] = attachment.path
     if binary and not files:
         raise click.UsageError("--binary must be used with --files")
     if binary and encodings:
