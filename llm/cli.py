@@ -100,6 +100,22 @@ class FragmentNotFound(Exception):
     pass
 
 
+def _response_reasoning(response):
+    """Reasoning text collected from a non-streaming response, if any."""
+    # The chain has already executed; inspecting its completed responses
+    # avoids starting another chain (and calling its tools again).
+    responses = (
+        response._responses if isinstance(response, _BaseChainResponse) else [response]
+    )
+    return "".join(
+        event.chunk
+        for child in responses
+        for event in getattr(child, "_stream_events", [])
+        if getattr(event, "type", None) == "reasoning"
+        and not getattr(event, "redacted", False)
+    )
+
+
 def display_stream_events(events, *, show_reasoning=True):
     """Consume a sync iterator of StreamEvents and write them.
 
@@ -1145,6 +1161,11 @@ def prompt(
                     print()
                 else:
                     text = await response.text()
+                    if not hide_reasoning:
+                        reasoning = _response_reasoning(response)
+                        if reasoning:
+                            click.echo(click.style(reasoning, dim=True), err=True)
+                            click.echo("", err=True)
                     if extract or extract_last:
                         text = (
                             extract_fenced_code_block(text, last=extract_last) or text
@@ -1162,6 +1183,11 @@ def prompt(
                 print()
             else:
                 text = response.text()
+                if not hide_reasoning:
+                    reasoning = _response_reasoning(response)
+                    if reasoning:
+                        click.echo(click.style(reasoning, dim=True), err=True)
+                        click.echo("", err=True)
                 if extract or extract_last:
                     text = extract_fenced_code_block(text, last=extract_last) or text
                 if not json_output:
