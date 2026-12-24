@@ -1142,3 +1142,26 @@ def test_duplicate_content_embedded_only_once(db_factory, embed_demo):
     # Should have only embedded one more thing
     assert db["embeddings"].count == 4
     assert len(embed_demo.embedded_content) == 4
+
+
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        (["-", "--sql", "select 1, 'text'"], "Cannot use --sql with an input path"),
+        (["--sql", "select 1, 'text'", "--format", "csv"], "--format"),
+        (["-", "--encoding", "latin-1"], "--encoding"),
+        (["--files", ".", "*.txt", "--encoding", "utf-88"], "utf-88"),
+        (["--files", ".", "*.txt", "--encoding", "base64"], "base64"),
+    ],
+)
+def test_embed_multi_invalid_input_options(tmp_path, args, expected):
+    db_path = tmp_path / "embeddings.db"
+    result = CliRunner().invoke(
+        cli,
+        ["embed-multi", "docs", "-d", str(db_path), "-m", "embed-demo", *args],
+        input="id,text\n1,hello\n",
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 2
+    assert expected in result.output
+    assert not db_path.exists()

@@ -3691,6 +3691,18 @@ def embed_multi(
     if files and (input_path or sql or format):
         raise click.UsageError("Cannot use --files with --sql, input path or --format")
 
+    if sql and (input_path or format):
+        raise click.UsageError("Cannot use --sql with an input path or --format")
+    if encodings and not files:
+        raise click.UsageError("--encoding must be used with --files")
+    for encoding in encodings:
+        try:
+            # Validate the codec as a text encoding, even if no files match.
+            with io.TextIOWrapper(io.BytesIO(), encoding=encoding):
+                pass
+        except LookupError as ex:
+            raise click.BadParameter(str(ex), param_hint="--encoding") from ex
+
     if database:
         db = _cli_database(database)
     else:
