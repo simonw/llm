@@ -6,8 +6,9 @@ from unittest.mock import ANY
 import pytest
 from click.testing import CliRunner
 
-from llm import Attachment, Collection, encode
+from llm import Attachment, Collection, EmbeddingModel, encode, hookimpl
 from llm.cli import cli
+from llm.plugins import pm
 
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\xa6\x00\x00\x01\x1a"
@@ -1142,3 +1143,83 @@ def test_duplicate_content_embedded_only_once(db_factory, embed_demo):
     # Should have only embedded one more thing
     assert db["embeddings"].count == 4
     assert len(embed_demo.embedded_content) == 4
+
+
+class ModesCliModel(EmbeddingModel):
+    model_id = "modes-cli"
+    modes = ("document", "query", "clustering")
+    default_document_mode = "document"
+    default_query_mode = "query"
+
+    def __init__(self):
+        self.modes_used = []
+
+    def embed_batch(self, items, *, key=None, mode=None):
+        self.modes_used.append(mode)
+        return ([1.0, 0.0] for _ in items)
+
+
+@pytest.fixture
+def modes_model():
+    model = ModesCliModel()
+
+    class ModesPlugin:
+        __name__ = "ModesPlugin"
+
+        @hookimpl
+        def register_embedding_models(self, register):
+            register(model)
+
+    pm.register(ModesPlugin(), name="undo-modes-plugin")
+    try:
+        yield model
+    finally:
+        pm.unregister(name="undo-modes-plugin")
+
+
+@pytest.mark.parametrize(
+    "extra_args,expected",
+    (
+        ([], ["document", "document", "document", "query"]),
+        (["--mode", "clustering"], ["clustering"] * 4),
+    ),
+)
+def test_mode_option(user_path, modes_model, extra_args, expected):
+    runner = CliRunner()
+    for args, stdin in (
+        (["embed", "-m", "modes-cli", "-c", "a"], None),
+        (["embed", "docs", "1", "-m", "modes-cli", "-c", "a"], None),
+        (["embed-multi", "docs", "-"], '[{"id": "2", "content": "b"}]'),
+        (["similar", "docs", "-c", "a"], None),
+    ):
+        result = runner.invoke(
+            cli, args + extra_args, input=stdin, catch_exceptions=False
+        )
+        assert result.exit_code == 0, result.output
+    assert modes_model.modes_used == expected
+
+
+@pytest.mark.parametrize(
+    "args",
+    (
+        ["embed", "-c", "a", "-m", "modes-cli"],
+        ["embed", "docs", "2", "-c", "a"],
+        ["embed-multi", "docs", "-"],
+        ["similar", "docs", "-c", "a"],
+    ),
+)
+def test_mode_option_errors(user_path, modes_model, args):
+    runner = CliRunner()
+    result = runner.invoke(cli, ["embed", "docs", "1", "-m", "modes-cli", "-c", "a"])
+    assert result.exit_code == 0, result.output
+    result = runner.invoke(cli, args + ["--mode", "bad"], input="[]")
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: Unknown mode 'bad', expected one of: document, query, clustering\n"
+    )
+
+
+def test_similar_mode_with_id_is_an_error(user_path):
+    result = CliRunner().invoke(cli, ["similar", "docs", "1", "--mode", "query"])
+    assert result.exit_code == 2
+    assert "--mode cannot be used with an ID" in result.output

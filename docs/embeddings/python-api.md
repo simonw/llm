@@ -52,6 +52,8 @@ Embeddings are calculated in batches. By default all items will be processed in 
 vectors = list(embedding_model.embed_multi(lines_from_file, batch_size=20))
 ```
 
+For models that {ref}`declare modes <embeddings-writing-plugins-modes>`, `embed()` and `embed_multi()` use the model's document mode and `Collection.similar()` uses its query mode. All three accept `mode=` to pick a different one. The mode is not stored, so content already stored under the same ID is not embedded again when the mode changes.
+
 (embeddings-python-collections)=
 ## Working with collections
 

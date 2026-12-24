@@ -268,6 +268,7 @@ For everything else, see [the llm tag](https://simonwillison.net/tags/llm/) on m
     * [SQL schema](https://llm.datasette.io/en/stable/embeddings/python-api.html#sql-schema)
   * [Writing plugins to add new embedding models](https://llm.datasette.io/en/stable/embeddings/writing-plugins.html)
     * [`EmbeddingModel`](https://llm.datasette.io/en/stable/embeddings/writing-plugins.html#llm.EmbeddingModel)
+    * [Models with modes](https://llm.datasette.io/en/stable/embeddings/writing-plugins.html#models-with-modes)
     * [Embedding binary content](https://llm.datasette.io/en/stable/embeddings/writing-plugins.html#embedding-binary-content)
     * [Embedding typed attachments](https://llm.datasette.io/en/stable/embeddings/writing-plugins.html#embedding-typed-attachments)
   * [Embedding storage format](https://llm.datasette.io/en/stable/embeddings/storage.html)

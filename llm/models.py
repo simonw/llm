@@ -3654,6 +3654,18 @@ class EmbeddingModel(ABC, _get_key_mixin):
     supports_binary: bool = False
     attachment_types: set[str] | frozenset[str] = frozenset()
     batch_size: int | None = None
+    # For models that embed stored documents and search queries differently
+    modes: tuple[str, ...] = ()
+    default_document_mode: str | None = None
+    default_query_mode: str | None = None
+
+    def _check_mode(self, mode: str) -> None:
+        if not self.modes:
+            raise ValueError("This model does not support modes")
+        if mode not in self.modes:
+            raise ValueError(
+                f"Unknown mode '{mode}', expected one of: {', '.join(self.modes)}"
+            )
 
     def _check(self, item: str | bytes | Attachment):
         if isinstance(item, Attachment):
@@ -3691,10 +3703,18 @@ class EmbeddingModel(ABC, _get_key_mixin):
         return item
 
     def embed(
-        self, item: str | bytes | Attachment, *, key: str | None = None
+        self,
+        item: str | bytes | Attachment,
+        *,
+        key: str | None = None,
+        mode: str | None = None,
     ) -> list[float]:
         "Embed a single text string, binary blob or attachment, returning floats"
-        iterator = self._embed_batch([self._prepare_input(item)], key=key)
+        if mode is None:
+            mode = self.default_document_mode
+        else:
+            self._check_mode(mode)
+        iterator = self._embed_batch([self._prepare_input(item)], key=key, mode=mode)
         try:
             return next(iterator)
         finally:
@@ -3706,28 +3726,38 @@ class EmbeddingModel(ABC, _get_key_mixin):
         batch_size: int | None = None,
         *,
         key: str | None = None,
+        mode: str | None = None,
     ) -> Iterator[list[float]]:
         "Embed multiple items in batches according to the model batch_size"
+        if mode is None:
+            mode = self.default_document_mode
+        else:
+            self._check_mode(mode)
         iter_items = (self._prepare_input(item) for item in items)
         effective_batch_size = self.batch_size if batch_size is None else batch_size
         if effective_batch_size is None:
-            yield from self._embed_batch(iter_items, key=key)
+            yield from self._embed_batch(iter_items, key=key, mode=mode)
             return
         while True:
             batch_items = list(islice(iter_items, effective_batch_size))
             if not batch_items:
                 break
-            yield from self._embed_batch(batch_items, key=key)
+            yield from self._embed_batch(batch_items, key=key, mode=mode)
 
     def _embed_batch(
         self,
         items: Iterable[str | bytes | Attachment],
         *,
         key: str | None = None,
+        mode: str | None = None,
     ) -> Generator[list[float], None, None]:
         resolved_key = self.get_key(key)
+        # Only models that declare modes are passed mode=
+        mode_kwargs: dict[str, Any] = {} if mode is None else {"mode": mode}
         try:
-            inspect.signature(self.embed_batch).bind(items, key=resolved_key)
+            inspect.signature(self.embed_batch).bind(
+                items, key=resolved_key, **mode_kwargs
+            )
         except (TypeError, ValueError):
             # Backwards compatibility for plugins whose embed_batch() method
             # predates the key= parameter. self.key is shared mutable state, so
@@ -3735,11 +3765,11 @@ class EmbeddingModel(ABC, _get_key_mixin):
             previous_key = self.key
             self.key = resolved_key
             try:
-                yield from self.embed_batch(items)
+                yield from self.embed_batch(items, **mode_kwargs)
             finally:
                 self.key = previous_key
         else:
-            yield from self.embed_batch(items, key=resolved_key)
+            yield from self.embed_batch(items, key=resolved_key, **mode_kwargs)
 
     @abstractmethod
     def embed_batch(
@@ -3750,6 +3780,8 @@ class EmbeddingModel(ABC, _get_key_mixin):
     ) -> Iterator[list[float]]:
         """
         Embed a batch of strings, blobs or attachments, returning float vectors
+
+        Models that set modes must also accept a keyword-only mode= argument
         """
 
     def __str__(self) -> str:

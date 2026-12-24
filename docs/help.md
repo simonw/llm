@@ -901,6 +901,8 @@ Options:
   -i, --input PATH                File to embed
   -m, --model TEXT                Embedding model to use
   --key TEXT                      API key to use
+  --mode TEXT                     Input type such as query or document, if
+                                  supported
   --store                         Store the text itself in the database
   -d, --database FILE
   -c, --content TEXT              Content to embed
@@ -976,6 +978,8 @@ Options:
   --prefix TEXT                   Prefix to add to the IDs
   -m, --model TEXT                Embedding model to use
   --key TEXT                      API key to use
+  --mode TEXT                     Input type such as query or document, if
+                                  supported
   --prepend TEXT                  Prepend this string to all content before
                                   embedding
   --store                         Store the text itself in the database
@@ -1010,6 +1014,8 @@ Options:
   -p, --plain                     Output in plain text format
   -d, --database FILE
   --prefix TEXT                   Just IDs with this prefix
+  --mode TEXT                     Input type such as query or document, if
+                                  supported
   -h, --help                      Show this message and exit.
 ```
 
