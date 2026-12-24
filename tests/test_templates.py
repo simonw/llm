@@ -33,6 +33,33 @@ from llm.plugins import pm
             None,
             None,
         ),
+        (
+            "${one}_a and ${two}_b",
+            None,
+            None,
+            {"one": 1, "two": 2},
+            "1_a and 2_b",
+            None,
+            None,
+        ),
+        (
+            "${one} and $two and ${one}",
+            None,
+            None,
+            {},
+            None,
+            None,
+            "Missing variables: one, two",
+        ),
+        (
+            "${one} and $${two}",
+            None,
+            None,
+            {"one": 1},
+            "1 and ${two}",
+            None,
+            None,
+        ),
     ),
 )
 def test_template_evaluate(
@@ -645,3 +672,60 @@ def test_templates_edit_invalid_yaml(templates_path, monkeypatch):
     result = runner.invoke(cli, ["templates", "edit", "broken"])
     assert result.exit_code == 1
     assert result.output.startswith("Error: Invalid YAML: ")
+
+
+def test_template_vars_includes_braced_identifiers():
+    t = Template(
+        name="braced",
+        prompt="Translate ${input}_text to ${lang} (ignore $${escaped})",
+        system="Act as ${role}",
+    )
+    assert t.vars() == {"input", "lang", "role"}
+
+
+def test_template_evaluate_does_not_mutate_params():
+    t = Template(name="t", prompt="$tone: $input", defaults={"tone": "casual"})
+    caller_params = {"other": "value"}
+    prompt, system = t.evaluate("hello", caller_params)
+    assert prompt == "casual: hello"
+    assert system is None
+    assert caller_params == {"other": "value"}
+
+
+def test_cli_template_braced_input_and_missing_var(templates_path):
+    (templates_path / "braced.yaml").write_text(
+        'prompt: "Translate ${input}_text to ${lang}"\n', "utf-8"
+    )
+    runner = CliRunner()
+    # Missing braced variable produces a clean ClickException, not KeyError
+    missing_result = runner.invoke(
+        cli, ["-m", "echo", "-t", "braced", "hello"], catch_exceptions=False
+    )
+    assert missing_result.exit_code == 1
+    assert "Error: Missing variables: lang" in missing_result.output
+
+    # Braced ${input} is recognized as using input (not appended on a new line)
+    ok_result = runner.invoke(
+        cli,
+        ["-m", "echo", "-t", "braced", "-p", "lang", "French", "hello"],
+        catch_exceptions=False,
+    )
+    assert ok_result.exit_code == 0
+    assert json.loads(ok_result.output)["prompt"] == "Translate hello_text to French"
+
+
+def test_cli_composed_templates_do_not_leak_defaults(templates_path):
+    (templates_path / "first.yaml").write_text(
+        'prompt: "[$tone] $other: $input"\ndefaults:\n  tone: casual\n', "utf-8"
+    )
+    (templates_path / "second.yaml").write_text(
+        'prompt: "($tone) $input"\ndefaults:\n  tone: formal\n', "utf-8"
+    )
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["-m", "echo", "-t", "first", "-t", "second", "-p", "other", "x", "hello"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output)["prompt"] == "(formal) [casual] x: hello"
