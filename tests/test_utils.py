@@ -317,6 +317,25 @@ def test_schema_dsl_duplicate_field_name():
     assert str(ex.value) == "Invalid schema DSL: duplicate field name 'name'"
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_resolve_schema_file_encoding(tmp_path, monkeypatch, encoding):
+    monkeypatch.chdir(tmp_path)
+    schema = {"type": "string", "description": "城市"}
+    (tmp_path / "schema.json").write_text(
+        json.dumps(schema, ensure_ascii=False), encoding=encoding
+    )
+    assert resolve_schema_input(None, "schema.json", load_template=None) == schema
+
+
+def test_resolve_invalid_schema_file_with_bom(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "schema.json").write_text("{", encoding="utf-8-sig")
+    with pytest.raises(
+        click.ClickException, match="Schema file contained invalid JSON"
+    ):
+        resolve_schema_input(None, "schema.json", load_template=None)
+
+
 def test_resolve_schema_input_invalid_dsl_raises_bad_parameter():
     with pytest.raises(click.BadParameter) as ex:
         resolve_schema_input(None, "name, age badtype", load_template=None)

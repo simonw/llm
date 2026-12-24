@@ -339,7 +339,7 @@ def resolve_schema_input(db, schema_input, load_template):
     path = pathlib.Path(schema_input)
     if path.exists():
         try:
-            return json.loads(path.read_text())
+            return json.loads(path.read_bytes())
         except ValueError:
             raise click.ClickException("Schema file contained invalid JSON")
     # Last attempt: is it an ID in the DB?
