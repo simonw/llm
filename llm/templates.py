@@ -33,6 +33,9 @@ class Template(BaseModel):
     class MissingVariables(Exception):
         pass
 
+    class InvalidTemplate(Exception):
+        pass
+
     def __init__(self, **data):
         super().__init__(**data)
         # Not a pydantic field to avoid YAML being able to set it
@@ -81,7 +84,16 @@ class Template(BaseModel):
             raise cls.MissingVariables(
                 "Missing variables: {}".format(", ".join(missing))
             )
-        return string_template.substitute(**params)
+        try:
+            return string_template.substitute(**params)
+        except ValueError as ex:
+            # e.g. a literal "$5" in the prompt - string.Template treats
+            # that as an invalid placeholder. Surface it as a template
+            # error instead of an unhandled traceback.
+            raise cls.InvalidTemplate(
+                f"Invalid placeholder in template: {ex}. "
+                "Use $$ for a literal $ sign"
+            ) from ex
 
     @staticmethod
     def extract_vars(string_template: string.Template) -> list[str]:

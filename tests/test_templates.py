@@ -49,6 +49,16 @@ def test_template_evaluate(
         assert system == expected_system
 
 
+def test_template_invalid_placeholder():
+    # A literal "$5" is not a valid string.Template placeholder - this
+    # should raise InvalidTemplate, not an unhandled ValueError
+    t = Template(name="t", prompt="Plans start at $5/month: $input")
+    with pytest.raises(Template.InvalidTemplate) as ex:
+        t.evaluate("input", {})
+    assert "Invalid placeholder in template" in ex.value.args[0]
+    assert "$$" in ex.value.args[0]
+
+
 def test_templates_list_no_templates_found():
     runner = CliRunner()
     result = runner.invoke(cli, ["templates", "list"])

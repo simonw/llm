@@ -443,7 +443,7 @@ def _apply_template(template, prompt, params, system):
         uses_input = "input" in template.vars()
         input_ = prompt if uses_input else ""
         template_prompt, template_system = template.evaluate(input_, params)
-    except Template.MissingVariables as ex:
+    except (Template.MissingVariables, Template.InvalidTemplate) as ex:
         raise click.ClickException(str(ex))
     if template_system and not system:
         system = template_system
