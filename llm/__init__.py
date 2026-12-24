@@ -1,5 +1,7 @@
 import inspect
 import json
+import math
+import operator
 import os
 import pathlib
 import struct
@@ -494,11 +496,58 @@ def decode(binary):
     return struct.unpack("<" + "f" * (len(binary) // 4), binary)
 
 
+if hasattr(math, "sumprod"):
+    # Python 3.12+: correctly rounded and a lot faster than the fallback
+    _dot = math.sumprod
+else:
+
+    def _dot(a, b):
+        try:
+            return math.fsum(map(operator.mul, a, b))
+        except OverflowError:
+            # fsum() raises where sumprod() returns infinity. Only the
+            # squared magnitudes can get this large, so the sign is known
+            return math.inf
+
+
+# Squared magnitudes inside this range can be multiplied together without
+# overflowing or losing precision to underflow
+_SQUARED_MIN = 2.0**-500
+_SQUARED_MAX = 2.0**500
+
+
+def _rescale(vector):
+    # Dividing by a power of two is exact, so this changes the magnitude
+    # of the vector without introducing any rounding error
+    largest = max(map(abs, vector), default=0.0)
+    if not largest or not math.isfinite(largest):
+        return vector
+    exponent = math.frexp(largest)[1]
+    return [math.ldexp(x, -exponent) for x in vector]
+
+
 def cosine_similarity(a, b):
-    dot_product = sum(x * y for x, y in zip(a, b))
-    magnitude_a = sum(x * x for x in a) ** 0.5
-    magnitude_b = sum(x * x for x in b) ** 0.5
-    return dot_product / (magnitude_a * magnitude_b)
+    if len(a) != len(b):
+        raise ValueError(f"Vectors must be the same length, got {len(a)} and {len(b)}")
+    squared_a = _dot(a, a)
+    squared_b = _dot(b, b)
+    if not (
+        _SQUARED_MIN < squared_a < _SQUARED_MAX
+        and _SQUARED_MIN < squared_b < _SQUARED_MAX
+    ):
+        # Very large or very small values, or a vector of all zeros.
+        # Cosine similarity ignores the magnitude of each vector, so
+        # bring them both close to 1 and try again
+        a = _rescale(a)
+        b = _rescale(b)
+        squared_a = _dot(a, a)
+        squared_b = _dot(b, b)
+        if not squared_a or not squared_b:
+            # No direction to compare, treat as not similar to anything
+            return 0.0
+    similarity = _dot(a, b) / math.sqrt(squared_a * squared_b)
+    # Rounding can still land a hair outside of -1 to 1
+    return max(min(similarity, 1.0), -1.0)
 
 
 def get_default_model(filename="default_model.txt", default=DEFAULT_MODEL):
