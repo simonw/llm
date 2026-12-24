@@ -773,6 +773,55 @@ def test_schemas_list_json(schema_log_path, is_nl):
     assert set(rows[0].keys()) == {"id", "content", "recently_used", "times_used"}
 
 
+def test_schemas_list_q_matches_literal_text_only(db_factory, user_path):
+    # -q is documented as "Search for schemas matching this string", so SQL LIKE wildcards in the
+    # query must not widen it: user_id should not find userXid, and 50% should not find 500.
+    log_path = str(user_path / "logs_schema_like.db")
+    db = db_factory(log_path)
+    migrate(db)
+    start = datetime.datetime.now(datetime.timezone.utc)
+    contents = {
+        "user_id": {"user_id": {"type": "string"}},
+        "userXid": {"userXid": {"type": "string"}},
+        "percent": {"value": "50%"},
+        "number": {"value": "500"},
+    }
+    ids = {}
+    for i, (name, properties) in enumerate(contents.items()):
+        schema_id = str(i + 1) * 32
+        ids[name] = schema_id
+        db["schemas"].insert(
+            {
+                "id": schema_id,
+                "content": json.dumps({"type": "object", "properties": properties}),
+            }
+        )
+        db["responses"].insert(
+            {
+                "id": str(ULID.from_timestamp(time.time() + i)).lower(),
+                "system": "system",
+                "prompt": "prompt",
+                "response": "{}",
+                "model": "davinci",
+                "datetime_utc": (start + datetime.timedelta(seconds=i)).isoformat(),
+                "conversation_id": "abc123",
+                "schema_id": schema_id,
+            }
+        )
+
+    def listed(query):
+        result = CliRunner().invoke(
+            cli,
+            ["schemas", "list", "-d", log_path, "--json", "-q", query],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0
+        return {row["id"] for row in json.loads(result.output)}
+
+    assert listed("user_id") == {ids["user_id"]}
+    assert listed("50%") == {ids["percent"]}
+
+
 @pytest.fixture
 def fragments_fixture(db_factory, user_path):
     log_path = str(user_path / "logs_fragments.db")
