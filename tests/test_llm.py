@@ -1097,3 +1097,11 @@ def test_all_third_party_imports_are_declared():
         "these modules are imported by llm/ but are not declared in "
         "pyproject.toml dependencies: " + ", ".join(sorted(undeclared))
     )
+
+
+def test_llm_models_local_filter(user_path):
+    runner = CliRunner()
+    result = runner.invoke(cli, ["models", "--local"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert "MockModel: mock" in result.output
+    assert "OpenAI Chat: gpt-4o" not in result.output

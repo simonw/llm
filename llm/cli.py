@@ -2507,6 +2507,9 @@ def render_model_with_options(model_id, *, async_=False):
 @click.option("async_", "--async", is_flag=True, help="List async models")
 @click.option("--schemas", is_flag=True, help="List models that support schemas")
 @click.option("--tools", is_flag=True, help="List models that support tools")
+@click.option(
+    "--local", is_flag=True, help="List only models that do not require an API key"
+)
 @click.option("json_", "--json", is_flag=True, help="Output as JSON")
 @click.option(
     "-q",
@@ -2515,7 +2518,7 @@ def render_model_with_options(model_id, *, async_=False):
     help="Search for models matching these strings",
 )
 @click.option("model_ids", "-m", "--model", help="Specific model IDs", multiple=True)
-def models_list(options, async_, schemas, tools, json_, query, model_ids):
+def models_list(options, async_, schemas, tools, local, json_, query, model_ids):
     "List available models"
     models_that_have_shown_options = set()
     json_models = []
@@ -2530,6 +2533,8 @@ def models_list(options, async_, schemas, tools, json_, query, model_ids):
         if schemas and not model_with_aliases.model.supports_schema:
             continue
         if tools and not model_with_aliases.model.supports_tools:
+            continue
+        if local and model_with_aliases.model.needs_key:
             continue
         if json_:
             model = (
