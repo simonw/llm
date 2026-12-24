@@ -3509,6 +3509,9 @@ def embed(
         except UnknownModelError:
             raise click.ClickException(f"Unknown embedding model: {model}")
 
+    if embedding_mode is not None:
+        _check_embedding_mode(model_obj, embedding_mode)
+
     show_output = True
     if collection and (format_ is None):
         show_output = False
@@ -3528,11 +3531,6 @@ def embed(
 
     if not content:
         raise click.ClickException("No content provided")
-
-    if embedding_mode is not None:
-        _check_embedding_mode(
-            collection_obj.model() if collection_obj else model_obj, embedding_mode
-        )
 
     if collection_obj:
         embedding = collection_obj.embed(

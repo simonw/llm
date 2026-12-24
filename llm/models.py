@@ -3655,7 +3655,7 @@ class EmbeddingModel(ABC, _get_key_mixin):
     attachment_types: set[str] | frozenset[str] = frozenset()
     batch_size: int | None = None
     # For models that embed stored documents and search queries differently
-    modes: tuple[str, ...] = ()
+    modes: list[str] | tuple[str, ...] = ()
     default_document_mode: str | None = None
     default_query_mode: str | None = None
 
