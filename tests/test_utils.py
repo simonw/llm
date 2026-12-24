@@ -141,6 +141,11 @@ def test_simplify_usage_dict(input_data, expected_output):
             True,
             "second();\r\n",
         ],
+        # Language tags are not always word characters
+        ["```c++\nint x = 1;\n```", False, "int x = 1;\n"],
+        ['```objective-c\nNSLog(@"hi");\n```', False, 'NSLog(@"hi");\n'],
+        ["```shell-session\n$ ls\n```", False, "$ ls\n"],
+        ["```c#\nint x = 1;\n```", False, "int x = 1;\n"],
     ],
 )
 def test_extract_fenced_code_block(input, last, expected):
