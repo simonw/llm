@@ -102,9 +102,15 @@ class FragmentNotFound(Exception):
 
 def _response_reasoning(response):
     """Reasoning text collected from a non-streaming response, if any."""
+    # The chain has already executed; inspecting its completed responses
+    # avoids starting another chain (and calling its tools again).
+    responses = (
+        response._responses if isinstance(response, _BaseChainResponse) else [response]
+    )
     return "".join(
         event.chunk
-        for event in getattr(response, "_stream_events", [])
+        for child in responses
+        for event in getattr(child, "_stream_events", [])
         if getattr(event, "type", None) == "reasoning"
         and not getattr(event, "redacted", False)
     )
