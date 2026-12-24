@@ -326,3 +326,14 @@ async def test_async_conversation_prompt_preserves_supported_attachment_in_follo
         llm.assistant("describe"),
         llm.user("follow up"),
     ]
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_directory_attachment(mock_model, tmp_path, typed):
+    args = ["--at", str(tmp_path), "image/png"] if typed else ["-a", str(tmp_path)]
+    result = CliRunner().invoke(
+        cli.cli, ["prompt", "-m", "mock", "describe", *args], catch_exceptions=False
+    )
+    assert result.exit_code == 2
+    assert f"{tmp_path} is a directory" in result.output
+    assert not mock_model.history

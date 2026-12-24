@@ -382,6 +382,8 @@ def resolve_attachment(value):
     path = pathlib.Path(value)
     if not path.exists():
         raise AttachmentError(f"File {value} does not exist")
+    if path.is_dir():
+        raise AttachmentError(f"{value} is a directory")
     # Try to guess type
     content = None
     if path.is_fifo():
@@ -422,6 +424,8 @@ def resolve_attachment_with_type(value: str, mimetype: str) -> Attachment:
         path = pathlib.Path(value)
         if not path.exists():
             raise click.BadParameter(f"File {value} does not exist")
+        if path.is_dir():
+            raise click.BadParameter(f"{value} is a directory")
         if path.is_fifo():
             attachment = Attachment(mimetype, None, None, path.read_bytes())
         else:
