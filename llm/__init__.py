@@ -116,13 +116,7 @@ def get_plugins(all=False):
 def get_models_with_aliases() -> list["ModelWithAliases"]:
     model_aliases = []
 
-    # Include aliases from aliases.json
-    aliases_path = user_dir() / "aliases.json"
-    extra_model_aliases: dict[str, list] = {}
-    if aliases_path.exists():
-        configured_aliases = json.loads(aliases_path.read_text())
-        for alias, model_id in configured_aliases.items():
-            extra_model_aliases.setdefault(model_id, []).append(alias)
+    extra_model_aliases = _aliases_by_model_id()
 
     def register(model, async_model=None, aliases=None):
         alias_list = list(aliases or [])
@@ -134,6 +128,30 @@ def get_models_with_aliases() -> list["ModelWithAliases"]:
     pm.hook.register_models(register=register, model_aliases=model_aliases)
 
     return model_aliases
+
+
+class InvalidAliasesError(ValueError):
+    "The user aliases file cannot be read as a mapping of aliases to model IDs."
+
+
+def _aliases_by_model_id() -> dict[str, list[str]]:
+    path = user_dir() / "aliases.json"
+    if not path.exists():
+        return {}
+    try:
+        configured = json.loads(path.read_text())
+    except ValueError as ex:
+        raise InvalidAliasesError(f"Invalid aliases in {path}: {ex}") from ex
+    if not isinstance(configured, dict) or not all(
+        isinstance(value, str) for value in configured.values()
+    ):
+        raise InvalidAliasesError(
+            f"Invalid aliases in {path}: expected a JSON object mapping aliases to model IDs"
+        )
+    aliases: dict[str, list[str]] = {}
+    for alias, model_id in configured.items():
+        aliases.setdefault(model_id, []).append(alias)
+    return aliases
 
 
 def _get_loaders(hook_method) -> dict[str, Callable]:
@@ -239,13 +257,7 @@ def get_tools() -> dict[str, Tool | type[Toolbox]]:
 def get_embedding_models_with_aliases() -> list["EmbeddingModelWithAliases"]:
     model_aliases = []
 
-    # Include aliases from aliases.json
-    aliases_path = user_dir() / "aliases.json"
-    extra_model_aliases: dict[str, list] = {}
-    if aliases_path.exists():
-        configured_aliases = json.loads(aliases_path.read_text())
-        for alias, model_id in configured_aliases.items():
-            extra_model_aliases.setdefault(model_id, []).append(alias)
+    extra_model_aliases = _aliases_by_model_id()
 
     def register(model, aliases=None):
         alias_list = list(aliases or [])

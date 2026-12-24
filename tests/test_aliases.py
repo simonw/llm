@@ -128,3 +128,15 @@ def test_cli_aliases_are_registered(user_path, args):
     assert result.exit_code == 0
     # Check for model line only, without keys, as --options is not used
     assert "gpt-4o-mini (aliases: 4o-mini, turbo)" in result.output
+
+
+@pytest.mark.parametrize("command", ["models", "embed-models", "aliases"])
+@pytest.mark.parametrize("contents", ['{"fast":', '["fast"]', '{"fast": ["model"]}'])
+def test_invalid_aliases_file(user_path, command, contents):
+    path = user_path / "aliases.json"
+    path.write_text(contents, "utf-8")
+    result = CliRunner().invoke(cli, [command], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert "Error: Invalid aliases" in result.output
+    assert str(path) in result.output
+    assert path.read_text("utf-8") == contents
