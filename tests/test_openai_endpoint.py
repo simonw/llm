@@ -497,7 +497,9 @@ def test_endpoint_static_template_runs_once_on_terminal(
     ]
 
 
-def test_endpoint_tools_and_functions(httpx2_mock, user_path):
+@pytest.mark.parametrize("limit", [1, 2])
+def test_endpoint_tools_and_functions(httpx2_mock, user_path, monkeypatch, limit):
+    monkeypatch.setattr("click.testing._NamedTextIOWrapper.isatty", lambda self: True)
     base_url = "https://tools.example.test/v1"
     _add_chat_tool_call_response(httpx2_mock, base_url, "multiply", {"a": 6, "b": 7})
     _add_chat_response(httpx2_mock, base_url, "The answer is 42")
@@ -512,6 +514,8 @@ def test_endpoint_tools_and_functions(httpx2_mock, user_path):
             "-m",
             "test-model",
             "--no-stream",
+            "--cl",
+            str(limit),
             "-T",
             "llm_version",
             "--functions",
@@ -521,11 +525,13 @@ def test_endpoint_tools_and_functions(httpx2_mock, user_path):
                 "    return a * b\n"
             ),
         ],
+        input="y\n" if limit == 1 else "",
         catch_exceptions=False,
     )
 
     assert result.exit_code == 0
-    assert result.output == "The answer is 42\n"
+    assert result.stdout == "The answer is 42\n"
+    assert ("Chain limit reached" in result.stderr) == (limit == 1)
     assert not (user_path / "logs.db").exists()
 
     requests = [json.loads(request.content) for request in httpx2_mock.get_requests()]

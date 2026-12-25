@@ -225,6 +225,7 @@ def _run_chat(
             prompt = transform_prompt(prompt)
 
         response = prompt_callback(prompt, fragments, attachments)
+        _prompt_on_chain_limit(response)
         display_stream_events(
             response.stream_events(),
             show_reasoning=show_reasoning,
@@ -1131,6 +1132,7 @@ def prompt(
                 response.on_response(log_response)
             elif not isinstance(response, AsyncResponse):
                 response.on_done(log_response)
+        _prompt_on_chain_limit(response)
 
         if async_:
 
@@ -1166,6 +1168,8 @@ def prompt(
                     text = extract_fenced_code_block(text, last=extract_last) or text
                 if not json_output:
                     print(text)
+    except click.Abort:
+        raise
     # List of exceptions that should never be raised in pytest:
     except (ValueError, NotImplementedError) as ex:
         raise click.ClickException(str(ex))
@@ -4524,6 +4528,29 @@ def _debug_tool_call(_, tool_call, tool_result):
             ),
             err=True,
         )
+
+
+def _prompt_on_chain_limit(chain):
+    """Offer another block of responses before the chain runs pending tools."""
+    if not isinstance(chain, _BaseChainResponse) or not chain.chain_limit:
+        return
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        return
+
+    limit = chain.chain_limit
+    count = 0
+
+    def check_limit(response):
+        nonlocal count
+        count += 1
+        if count == chain.chain_limit and response.tool_calls_or_raise():
+            more = (
+                "one more response" if limit == 1 else f"up to {limit} more responses"
+            )
+            click.confirm(f"\nChain limit reached. Allow {more}?", err=True, abort=True)
+            chain.chain_limit += limit
+
+    chain.on_response(check_limit)
 
 
 def _approve_tool_call(_, tool_call):

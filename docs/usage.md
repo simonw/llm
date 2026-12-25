@@ -159,6 +159,10 @@ Output:
 Tool call: multiply({'x': 34234, 'y': 213345})
 Approve tool call? [y/N]:
 ```
+By default, a tool chain can run for up to five model responses. Use `--chain-limit` (or `--cl`) to change the limit. Set `--cl 0` for unlimited responses.
+
+If the last allowed response requests more tools, LLM asks whether to continue before running them. For example, with `--cl 3`, answering `y` allows up to three more responses. Pressing Enter stops the chain. If standard input or standard error isn't a terminal, LLM stops at the limit without prompting.
+
 The `--functions` option can be passed more than once, and can also point to the filename of a `.py` file containing one or more functions.
 
 If you have any tools that have been made available via plugins you can add them to the prompt using `--tool/-T` option. For example, using [llm-tools-simpleeval](https://github.com/simonw/llm-tools-simpleeval) like this:
