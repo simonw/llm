@@ -399,6 +399,7 @@ def register_models(register):
             Responses(
                 model_id,
                 vision=True,
+                audio=model_id == "gpt-6.3-astra",
                 reasoning=True,
                 verbosity=True,
                 image_detail_original=True,
@@ -409,6 +410,7 @@ def register_models(register):
             AsyncResponses(
                 model_id,
                 vision=True,
+                audio=model_id == "gpt-6.3-astra",
                 reasoning=True,
                 verbosity=True,
                 image_detail_original=True,
@@ -1941,12 +1943,18 @@ class AsyncChat(_Shared, AsyncKeyModel):
 
 def _responses_attachment(attachment, image_detail=None):
     """Translate an llm Attachment into a Responses-API content part."""
+    mime_type = attachment.resolve_type()
+    if mime_type.startswith("audio/"):
+        return {
+            "type": "input_audio",
+            "audio_url": f"data:{mime_type};base64,{attachment.base64_content()}",
+        }
     url = attachment.url
     base64_content = ""
-    if not url or attachment.resolve_type().startswith("audio/"):
+    if not url:
         base64_content = attachment.base64_content()
-        url = f"data:{attachment.resolve_type()};base64,{base64_content}"
-    if attachment.resolve_type() == "application/pdf":
+        url = f"data:{mime_type};base64,{base64_content}"
+    if mime_type == "application/pdf":
         if not base64_content:
             base64_content = attachment.base64_content()
         return {
@@ -1954,13 +1962,11 @@ def _responses_attachment(attachment, image_detail=None):
             "filename": f"{attachment.id()}.pdf",
             "file_data": f"data:application/pdf;base64,{base64_content}",
         }
-    if attachment.resolve_type().startswith("image/"):
+    if mime_type.startswith("image/"):
         item = {"type": "input_image", "image_url": url}
         if image_detail:
             item["detail"] = image_detail
         return item
-    # Audio is not yet supported on the Responses input shape we use; fall
-    # back to image_url for unknown types so we don't silently drop content.
     return {"type": "input_image", "image_url": url}
 
 
@@ -3383,7 +3389,7 @@ def redact_data(input_dict):
     Recursively search through the input dictionary for any 'image_url' keys
     and modify the 'url' value to be just 'data:...'.
 
-    Also redact input_audio.data keys
+    Also redact Chat Completions input_audio.data and Responses audio data URLs.
     """
     if isinstance(input_dict, dict):
         for key, value in input_dict.items():
@@ -3396,6 +3402,12 @@ def redact_data(input_dict):
                 value["url"] = "data:..."
             elif key == "input_audio" and isinstance(value, dict) and "data" in value:
                 value["data"] = "..."
+            elif (
+                key == "audio_url"
+                and isinstance(value, str)
+                and value.startswith("data:")
+            ):
+                input_dict[key] = "data:..."
             else:
                 redact_data(value)
     elif isinstance(input_dict, list):

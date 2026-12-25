@@ -591,6 +591,33 @@ def test_responses_model_is_registered():
     )
 
 
+@pytest.mark.parametrize("async_", (False, True))
+@pytest.mark.parametrize("mime_type", ("audio/wav", "audio/mpeg"))
+@pytest.mark.asyncio
+async def test_responses_audio_attachment(httpx2_mock, async_, mime_type):
+    model_id = "gpt-6.3-astra"
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/responses",
+        json=_text_response_json(model=model_id),
+    )
+    model = llm.get_async_model(model_id) if async_ else llm.get_model(model_id)
+    response = model.prompt(
+        "What do you hear?",
+        attachments=[llm.Attachment(type=mime_type, content=b"audio")],
+        stream=False,
+        key="test",
+    )
+    text = await response.text() if async_ else response.text()
+    assert text == "ok"
+    body = json.loads(httpx2_mock.get_request().content)
+    assert body["input"][0]["content"][1] == {
+        "type": "input_audio",
+        "audio_url": f"data:{mime_type};base64,YXVkaW8=",
+    }
+    assert response._prompt_json["input"][0]["content"][1]["audio_url"] == "data:..."
+
+
 def test_chat_completions_opt_out_dispatches_to_chat(httpx2_mock):
     """When chat_completions=1 is passed, the request must hit
     /v1/chat/completions, not /v1/responses."""
