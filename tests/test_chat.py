@@ -344,6 +344,14 @@ def test_chat_options(mock_model, logs_db, user_path):
                 }
             ],
         ),
+        (
+            "!multi outer\n!multi inner\nexample\n!end inner\n!end outer\nquit\n",
+            [{"prompt": "!multi inner\nexample\n!end inner", "response": "One\n"}],
+        ),
+        (
+            "!multiply 2 3\nquit\n",
+            [{"prompt": "!multiply 2 3", "response": "One\n"}],
+        ),
         # Try custom delimiter
         (
             "!multi abc\nCustom delimiter\n!end\n!end 123\n!end abc\nquit\n",
