@@ -140,6 +140,8 @@ llm keys path
 
 On macOS this will be `~/Library/Application Support/io.datasette.llm/keys.json`. On Linux it may be something like `~/.config/io.datasette.llm/keys.json`.
 
+If you edit this file by hand and leave it with invalid JSON, `llm keys set` will show an error and leave the file unchanged.
+
 ### Passing keys using the --key option
 
 Keys can be passed directly using the `--key` option, like this:

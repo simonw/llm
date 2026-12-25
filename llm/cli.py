@@ -1555,6 +1555,18 @@ def keys():
     "Manage stored API keys for different models"
 
 
+def _read_keys(path):
+    try:
+        text = path.read_text()
+        # An empty file is accepted as a file without keys
+        keys = json.loads(text) if text.strip() else {}
+    except ValueError as ex:
+        raise click.ClickException(f"{path} is not valid JSON: {ex}")
+    if not isinstance(keys, dict):
+        raise click.ClickException(f"{path} is not a JSON object")
+    return keys
+
+
 @keys.command(name="list")
 def keys_list():
     "List names of all stored keys"
@@ -1562,7 +1574,7 @@ def keys_list():
     if not path.exists():
         click.echo("No keys found")
         return
-    keys = json.loads(path.read_text())
+    keys = _read_keys(path)
     for key in sorted(keys.keys()):
         if key != "// Note":
             click.echo(key)
@@ -1588,7 +1600,7 @@ def keys_get(name):
     path = user_dir() / "keys.json"
     if not path.exists():
         raise click.ClickException("No keys found")
-    keys = json.loads(path.read_text())
+    keys = _read_keys(path)
     try:
         click.echo(keys[name])
     except KeyError:
@@ -1614,10 +1626,7 @@ def keys_set(name, value):
     if not path.exists():
         path.write_text(json.dumps(default))
         path.chmod(0o600)
-    try:
-        current = json.loads(path.read_text())
-    except json.decoder.JSONDecodeError:
-        current = default
+    current = _read_keys(path) or default
     current[name] = value
     path.write_text(json.dumps(current, indent=2) + "\n")
 
