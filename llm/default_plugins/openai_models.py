@@ -18,6 +18,7 @@ from pydantic import Field, ValidationError, create_model, field_validator
 import llm
 from llm import (
     AsyncConversation,
+    AsyncEmbeddingModel,
     AsyncKeyModel,
     AsyncResponse,
     Attachment,
@@ -486,69 +487,66 @@ def register_models(register):
 
 @hookimpl
 def register_embedding_models(register):
-    register(
-        OpenAIEmbeddingModel("text-embedding-ada-002", "text-embedding-ada-002"),
-        aliases=(
-            "ada",
-            "ada-002",
-        ),
-    )
-    register(
-        OpenAIEmbeddingModel("text-embedding-3-small", "text-embedding-3-small"),
-        aliases=("3-small",),
-    )
-    register(
-        OpenAIEmbeddingModel("text-embedding-3-large", "text-embedding-3-large"),
-        aliases=("3-large",),
-    )
-    # With varying dimensions
-    register(
-        OpenAIEmbeddingModel(
-            "text-embedding-3-small-512", "text-embedding-3-small", 512
-        ),
-        aliases=("3-small-512",),
-    )
-    register(
-        OpenAIEmbeddingModel(
-            "text-embedding-3-large-256", "text-embedding-3-large", 256
-        ),
-        aliases=("3-large-256",),
-    )
-    register(
-        OpenAIEmbeddingModel(
-            "text-embedding-3-large-1024", "text-embedding-3-large", 1024
-        ),
-        aliases=("3-large-1024",),
-    )
+    for model, dimensions, aliases in (
+        ("text-embedding-ada-002", None, ("ada", "ada-002")),
+        ("text-embedding-3-small", None, ("3-small",)),
+        ("text-embedding-3-large", None, ("3-large",)),
+        ("text-embedding-3-small", 512, ("3-small-512",)),
+        ("text-embedding-3-large", 256, ("3-large-256",)),
+        ("text-embedding-3-large", 1024, ("3-large-1024",)),
+    ):
+        model_id = f"{model}-{dimensions}" if dimensions else model
+        register(
+            OpenAIEmbeddingModel(model_id, model, dimensions),
+            aliases=aliases,
+            async_model=AsyncOpenAIEmbeddingModel(model_id, model, dimensions),
+        )
 
 
-class OpenAIEmbeddingModel(EmbeddingModel):
-    needs_key = "openai"
-    key_env_var = "OPENAI_API_KEY"
-    batch_size = 100
+class _SharedEmbedding:
+    needs_key: str | None = "openai"
+    key_env_var: str | None = "OPENAI_API_KEY"
+    batch_size: int | None = 100
 
     def __init__(self, model_id, openai_model_id, dimensions=None):
         self.model_id = model_id
         self.openai_model_id = openai_model_id
         self.dimensions = dimensions
 
+    def _embedding_kwargs(self, items):
+        kwargs = {"input": items, "model": self.openai_model_id}
+        if self.dimensions:
+            kwargs["dimensions"] = self.dimensions
+        return kwargs
+
+
+class OpenAIEmbeddingModel(_SharedEmbedding, EmbeddingModel):
     def embed_batch(
         self,
         items: Iterable[str | bytes | Attachment],
         *,
         key: str | None = None,
     ) -> Iterator[list[float]]:
-        kwargs = {
-            "input": items,
-            "model": self.openai_model_id,
-        }
-        if self.dimensions:
-            kwargs["dimensions"] = self.dimensions
         import openai  # deferred: importing openai adds ~100ms to CLI startup
 
         client = openai.OpenAI(api_key=key)
-        results = client.embeddings.create(**kwargs).data
+        results = client.embeddings.create(**self._embedding_kwargs(items)).data
         return ([float(r) for r in result.embedding] for result in results)
+
+
+class AsyncOpenAIEmbeddingModel(_SharedEmbedding, AsyncEmbeddingModel):
+    async def embed_batch(
+        self,
+        items: Iterable[str | bytes | Attachment],
+        *,
+        key: str | None = None,
+    ) -> AsyncGenerator[list[float], None]:
+        import openai
+
+        async with openai.AsyncOpenAI(api_key=key) as client:
+            results = await client.embeddings.create(**self._embedding_kwargs(items))
+        for result in results.data:
+            yield [float(r) for r in result.embedding]
 
 
 @hookimpl

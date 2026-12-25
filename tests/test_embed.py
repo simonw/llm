@@ -5,6 +5,7 @@ import pytest
 
 import llm
 from llm.embeddings import Entry
+from llm.plugins import pm
 
 
 class TypedAttachmentEmbeddingModel(llm.EmbeddingModel):
@@ -28,6 +29,96 @@ class TypedAttachmentEmbeddingModel(llm.EmbeddingModel):
 def test_demo_plugin():
     model = llm.get_embedding_model("embed-demo")
     assert model.embed("hello world") == [5, 5] + [0] * 14
+
+
+def test_async_embedding_registration(embed_demo):
+    class AsyncDemo(llm.AsyncEmbeddingModel):
+        model_id = embed_demo.model_id
+
+        async def embed_batch(self, items, *, key=None):
+            for item in items:
+                yield [float(len(item))]
+
+    model = AsyncDemo()
+
+    class Plugin:
+        @llm.hookimpl
+        def register_embedding_models(self, register):
+            register(embed_demo, ("paired",), async_model=model)
+
+    plugin = Plugin()
+    pm.register(plugin)
+    try:
+        llm.set_alias("custom", "paired")
+        assert llm.get_embedding_model("paired") is embed_demo
+        assert llm.get_async_embedding_model("paired") is model
+        assert llm.get_async_embedding_model("custom") is model
+        assert model in llm.get_async_embedding_models()
+        assert embed_demo in llm.get_embedding_models()
+        with pytest.raises(llm.UnknownModelError, match="sync model exists"):
+            llm.get_async_embedding_model("embed-text-only")
+    finally:
+        pm.unregister(plugin)
+
+
+@pytest.mark.asyncio
+async def test_async_embedding_batches():
+    batches = []
+    closed = []
+
+    class Demo(llm.AsyncEmbeddingModel):
+        model_id = "async-demo"
+        batch_size = 2
+        supports_binary = True
+
+        async def embed_batch(self, items, *, key=None):
+            items = list(items)
+            batches.append(items)
+            try:
+                for item in items:
+                    yield [float(len(item))]
+            finally:
+                closed.append(True)
+
+    model = Demo()
+    assert await model.embed(llm.Attachment(content=b"hello")) == [5.0]
+    assert closed == [True]
+    items = (text for text in ["a", "bb", "ccc"])
+    assert [v async for v in model.embed_multi(items)] == [[1.0], [2.0], [3.0]]
+    assert batches == [[b"hello"], ["a", "bb"], ["ccc"]]
+    assert [v async for v in model.embed_multi([])] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_", (False, True))
+async def test_openai_embedding_batch(httpx2_mock, async_):
+    get_model = llm.get_async_embedding_model if async_ else llm.get_embedding_model
+    model = get_model("3-small-512")
+    for value in (1, 2):
+        httpx2_mock.add_response(
+            method="POST",
+            url="https://api.openai.com/v1/embeddings",
+            json={
+                "object": "list",
+                "model": "text-embedding-3-small",
+                "data": [{"object": "embedding", "index": 0, "embedding": [value]}],
+                "usage": {"prompt_tokens": 1, "total_tokens": 1},
+            },
+        )
+    vectors = model.embed_multi(["a", "b"], batch_size=1, key="test-key")
+    results = [v async for v in vectors] if async_ else list(vectors)
+    assert results == [[1.0], [2.0]]
+    for request, text in zip(httpx2_mock.get_requests(), ["a", "b"], strict=True):
+        body = json.loads(request.content)
+        assert body["input"] == [text]
+        assert body["model"] == "text-embedding-3-small"
+        assert body["dimensions"] == 512
+        assert request.headers["authorization"] == "Bearer test-key"
+    with pytest.raises(ValueError, match="does not support binary"):
+        if async_:
+            await model.embed(b"hello")
+        else:
+            model.embed(b"hello")
 
 
 def test_embed_key(embed_key_demo):

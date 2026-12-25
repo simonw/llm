@@ -114,3 +114,26 @@ An embedding model with a non-empty `attachment_types` collection receives match
 The CLI accepts typed attachments using `-a/--attachment`, which detects the MIME type, or `--at/--attachment-type PATH MIME`, which sets it explicitly.
 
 For backwards compatibility, a model with `supports_binary = True` and no declared `attachment_types` receives the attachment's content as bytes. This allows existing binary embedding plugins to work with the typed attachment CLI without modification.
+
+## Async embedding models
+
+To offer an async version of a model, register it alongside the synchronous version using `async_model=`. Both share the same model ID and aliases.
+
+Implement `embed_batch()` as an async generator. It receives an iterable of inputs and the resolved `key=` (or `None`). Yield one vector per input in order.
+
+```python
+class AsyncHostedEmbeddingModel(llm.AsyncEmbeddingModel):
+    model_id = HostedEmbeddingModel.model_id
+    needs_key = HostedEmbeddingModel.needs_key
+    key_env_var = HostedEmbeddingModel.key_env_var
+
+    async def embed_batch(self, texts, *, key=None):
+        results = await async_hosted_client.embed(texts, api_key=key)
+        for result in results:
+            yield list(map(float, result))
+
+
+@llm.hookimpl
+def register_embedding_models(register):
+    register(HostedEmbeddingModel(), async_model=AsyncHostedEmbeddingModel())
+```

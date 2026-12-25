@@ -52,6 +52,26 @@ Embeddings are calculated in batches. By default all items will be processed in 
 vectors = list(embedding_model.embed_multi(lines_from_file, batch_size=20))
 ```
 
+## Async embedding models
+
+Use `llm.get_async_embedding_model()` to look up an async embedding model by ID or alias. Await `embed()` for a single vector, or use `async for` to read the results of `embed_multi()` in input order.
+
+```python
+import asyncio
+import llm
+
+async def main():
+    model = llm.get_async_embedding_model("3-small")
+    vector = await model.embed("my happy hound")
+    print(len(vector))
+    async for vector in model.embed_multi(["first", "second"], batch_size=1):
+        print(len(vector))
+
+asyncio.run(main())
+```
+
+Both methods accept `key=`. Use `llm.get_async_embedding_models()` to list models with an async implementation.
+
 (embeddings-python-collections)=
 ## Working with collections
 
