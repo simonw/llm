@@ -188,7 +188,7 @@ def _run_chat(
         if argument_attachments:
             attachments = argument_attachments
             argument_attachments = []
-        if prompt.strip().startswith("!multi"):
+        if not in_multi and re.match(r"!multi(?:\s|$)", prompt.strip()):
             in_multi = True
             bits = prompt.strip().split()
             if len(bits) > 1:
