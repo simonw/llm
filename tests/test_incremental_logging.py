@@ -78,6 +78,43 @@ def incremental_model(monkeypatch, mock_model, async_mock_model, db_factory, use
 
 
 @pytest.mark.parametrize("async_", (False, True))
+def test_confirm_chain_limit(incremental_model, monkeypatch, async_):
+    monkeypatch.setattr("click.testing._NamedTextIOWrapper.isatty", lambda self: True)
+    state, _ = incremental_model(async_=async_)
+    args = ["-m", "mock", "-T", "checkpoint", "Start", "--cl", "1", "--json"]
+    if async_:
+        args.append("--async")
+    result = CliRunner().invoke(cli, args, input="y\n", catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert result.stderr.count("Allow one more response?") == 1
+    assert [row["response"] for row in json.loads(result.stdout)] == [
+        "Round 1",
+        "Round 2",
+    ]
+    assert state["tool_snapshots"] == [["Round 1"]]
+
+
+@pytest.mark.parametrize("chat", (False, True))
+def test_chain_limit_confirmation_expires(incremental_model, monkeypatch, chat):
+    monkeypatch.setattr("click.testing._NamedTextIOWrapper.isatty", lambda self: True)
+    state, read_rows = incremental_model(outcome="limit")
+    args = ["-m", "mock", "-T", "checkpoint", "--cl", "2"]
+    if chat:
+        args.insert(0, "chat")
+    else:
+        args.append("Start")
+    # Accept one extension, then take the default (no) before the fourth tool.
+    result = CliRunner().invoke(
+        cli, args, input=("Start\n" if chat else "") + "y\n\n", catch_exceptions=False
+    )
+    assert result.exit_code == 1
+    assert result.stderr.count("Allow up to 2 more responses?") == 2
+    assert "Aborted!" in result.stderr
+    assert len(read_rows()) == 4
+    assert len(state["tool_snapshots"]) == 3
+
+
+@pytest.mark.parametrize("async_", (False, True))
 @pytest.mark.parametrize("stream", (False, True))
 @pytest.mark.parametrize(
     "outcome", ("limit", "model-error", "interrupt", "tool-interrupt")

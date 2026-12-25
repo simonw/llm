@@ -698,6 +698,7 @@ def register_commands(cli):
             _merge_template_attachments,
             _merge_template_options,
             _merge_template_tools,
+            _prompt_on_chain_limit,
             _run_chat,
             _tool_chain_kwargs,
             display_stream_events,
@@ -890,6 +891,7 @@ def register_commands(cli):
                     **prompt_kwargs,
                     **tool_kwargs,
                 )
+                _prompt_on_chain_limit(response)
             else:
                 response = model.prompt(
                     prompt,
