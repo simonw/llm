@@ -6,6 +6,7 @@ from unittest.mock import ANY
 import pytest
 from click.testing import CliRunner
 
+import llm.cli
 from llm import Attachment, Collection, encode
 from llm.cli import cli
 
@@ -329,6 +330,45 @@ def test_collection_delete_errors(db_factory, user_path):
     assert result.exit_code == 1
     assert "Collection does not exist" in result.output
     assert db["collections"].count == 1
+
+
+def test_embed_input_file_is_read_as_utf8(embed_demo, tmp_path, monkeypatch):
+    # The file is read through the UTF-8-first reader, so a non-UTF-8 locale cannot break it
+    path = tmp_path / "utf8.txt"
+    path.write_text("café ☕", encoding="utf-8")
+    read = []
+    real_read_text_file = llm.cli._read_text_file
+    monkeypatch.setattr(
+        llm.cli,
+        "_read_text_file",
+        lambda p: read.append(p) or real_read_text_file(p),
+    )
+    result = CliRunner().invoke(
+        cli,
+        ["embed", "-i", str(path), "-m", "embed-demo"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert read == [path]
+
+
+def test_similar_input_file_is_read_as_utf8(
+    user_path_with_embeddings, tmp_path, monkeypatch
+):
+    path = tmp_path / "utf8.txt"
+    path.write_text("café ☕", encoding="utf-8")
+    read = []
+    real_read_text_file = llm.cli._read_text_file
+    monkeypatch.setattr(
+        llm.cli,
+        "_read_text_file",
+        lambda p: read.append(p) or real_read_text_file(p),
+    )
+    result = CliRunner().invoke(
+        cli, ["similar", "demo", "-i", str(path)], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    assert read == [path]
 
 
 @pytest.mark.parametrize(
