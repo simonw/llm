@@ -66,6 +66,47 @@ def test_keys_list(monkeypatch, tmpdir, args):
     assert result2.output.strip() == "openai"
 
 
+@pytest.mark.parametrize(
+    "args", (["set", "new", "--value", "x"], ["get", "openai"], ["list"])
+)
+@pytest.mark.parametrize(
+    "content,expected",
+    (
+        ('{\n  "openai": "sk-secret",\n}\n', "is not valid JSON: "),
+        (
+            '{"openai": "sk-secret',
+            "is not valid JSON: Unterminated string starting at: line 1 column 12",
+        ),
+        ('["sk-secret"]', "is not a JSON object"),
+    ),
+)
+def test_keys_damaged_file(monkeypatch, tmpdir, args, content, expected):
+    monkeypatch.setenv("LLM_USER_PATH", str(tmpdir))
+    keys_path = tmpdir / "keys.json"
+    keys_path.write_text(content, "utf-8")
+    result = CliRunner().invoke(cli, ["keys", *args])
+    assert result.exit_code == 1
+    assert result.output.startswith(f"Error: {keys_path} {expected}")
+    assert "sk-secret" not in result.output
+    # The other keys must survive
+    assert keys_path.read_text("utf-8") == content
+
+
+@pytest.mark.parametrize("content", ("", "\n"))
+def test_keys_empty_file(monkeypatch, tmpdir, content):
+    monkeypatch.setenv("LLM_USER_PATH", str(tmpdir))
+    keys_path = tmpdir / "keys.json"
+    keys_path.write_text(content, "utf-8")
+    runner = CliRunner()
+    result = runner.invoke(cli, ["keys", "list"])
+    assert result.exit_code == 0
+    assert result.output == ""
+    result2 = runner.invoke(cli, ["keys", "set", "openai"], input="foo")
+    assert result2.exit_code == 0
+    result3 = runner.invoke(cli, ["keys", "get", "openai"])
+    assert result3.output == "foo\n"
+
+
 @pytest.mark.httpx2_mock(
     assert_all_requests_were_expected=False, can_send_already_matched_responses=True
 )
