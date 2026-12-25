@@ -803,6 +803,8 @@ def prompt(
         # Use -q options to find model with shortest model_id
         matches = []
         for model_with_aliases in get_models_with_aliases():
+            if async_ and not model_with_aliases.async_model:
+                continue
             if all(model_with_aliases.matches(q) for q in queries):
                 matches.append(model_with_aliases.model.model_id)
         if not matches:

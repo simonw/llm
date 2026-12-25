@@ -485,6 +485,19 @@ def test_prompt_select_model_with_queries(mock_model, user_path, args, exit_code
     assert result.exit_code == exit_code
 
 
+def test_async_query_skips_shorter_sync_only_model(user_path, async_mock_model):
+    (user_path / "extra-openai-models.yaml").write_text(
+        "- model_id: moc\n  model_name: demo\n  completion: true\n", "utf-8"
+    )
+    assert llm.get_model("moc").model_id == "moc"
+    async_mock_model.enqueue(["async reply"])
+    result = CliRunner().invoke(
+        cli, ["--async", "-q", "moc", "hello"], catch_exceptions=False
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "async reply"
+
+
 EXPECTED_OPTIONS = """
 OpenAI Chat: gpt-4o (aliases: 4o)
   Options:
