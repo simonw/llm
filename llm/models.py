@@ -17,6 +17,7 @@ from collections.abc import (
     Iterator,
 )
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -3645,7 +3646,7 @@ class AsyncKeyModel(_AsyncModel):
             yield ""
 
 
-class EmbeddingModel(ABC, _get_key_mixin):
+class _BaseEmbeddingModel(ABC, _get_key_mixin):
     model_id: str
     key: str | None = None
     needs_key: str | None = None
@@ -3690,6 +3691,25 @@ class EmbeddingModel(ABC, _get_key_mixin):
             return content
         return item
 
+    def _batches(
+        self, items: Iterable[str | bytes | Attachment], batch_size: int | None
+    ) -> Iterator[Iterable[str | bytes | Attachment]]:
+        effective_batch_size = self.batch_size if batch_size is None else batch_size
+        if effective_batch_size is None:
+            yield items
+            return
+        iterator = iter(items)
+        while batch := list(islice(iterator, effective_batch_size)):
+            yield batch
+
+    def __str__(self) -> str:
+        return f"{self.__class__.__name__}: {self.model_id}"
+
+    def __repr__(self) -> str:
+        return f"<{self!s}>"
+
+
+class EmbeddingModel(_BaseEmbeddingModel):
     def embed(
         self, item: str | bytes | Attachment, *, key: str | None = None
     ) -> list[float]:
@@ -3709,15 +3729,8 @@ class EmbeddingModel(ABC, _get_key_mixin):
     ) -> Iterator[list[float]]:
         "Embed multiple items in batches according to the model batch_size"
         iter_items = (self._prepare_input(item) for item in items)
-        effective_batch_size = self.batch_size if batch_size is None else batch_size
-        if effective_batch_size is None:
-            yield from self._embed_batch(iter_items, key=key)
-            return
-        while True:
-            batch_items = list(islice(iter_items, effective_batch_size))
-            if not batch_items:
-                break
-            yield from self._embed_batch(batch_items, key=key)
+        for batch in self._batches(iter_items, batch_size):
+            yield from self._embed_batch(batch, key=key)
 
     def _embed_batch(
         self,
@@ -3752,11 +3765,51 @@ class EmbeddingModel(ABC, _get_key_mixin):
         Embed a batch of strings, blobs or attachments, returning float vectors
         """
 
-    def __str__(self) -> str:
-        return f"{self.__class__.__name__}: {self.model_id}"
 
-    def __repr__(self) -> str:
-        return f"<{self!s}>"
+class AsyncEmbeddingModel(_BaseEmbeddingModel):
+    async def embed(
+        self, item: str | bytes | Attachment, *, key: str | None = None
+    ) -> list[float]:
+        "Embed a single text string, binary blob or attachment, returning floats"
+        async with aclosing(self.embed_multi([item], batch_size=1, key=key)) as vectors:
+            return await anext(vectors)
+
+    async def embed_multi(
+        self,
+        items: Iterable[str | bytes | Attachment],
+        batch_size: int | None = None,
+        *,
+        key: str | None = None,
+    ) -> AsyncGenerator[list[float], None]:
+        "Yield embeddings in input order, one batch at a time"
+        resolved_key = None
+        for batch in self._batches(items, batch_size):
+            prepared = []
+            for item in batch:
+                # Resolving an attachment can read a file or fetch a URL.
+                if isinstance(item, Attachment) and (item.path or item.url):
+                    prepared.append(await asyncio.to_thread(self._prepare_input, item))
+                else:
+                    prepared.append(self._prepare_input(item))
+            if not prepared:
+                continue
+            if self.needs_key is not None and resolved_key is None:
+                # Key aliases may require a read from keys.json.
+                resolved_key = await asyncio.to_thread(self.get_key, key)
+            async with aclosing(
+                self.embed_batch(prepared, key=resolved_key)
+            ) as vectors:
+                async for vector in vectors:
+                    yield vector
+
+    @abstractmethod
+    def embed_batch(
+        self,
+        items: Iterable[str | bytes | Attachment],
+        *,
+        key: str | None = None,
+    ) -> AsyncGenerator[list[float], None]:
+        "Return an async generator that yields one vector per input"
 
 
 @dataclass
@@ -3782,6 +3835,7 @@ class ModelWithAliases:
 class EmbeddingModelWithAliases:
     model: EmbeddingModel
     aliases: set[str]
+    async_model: AsyncEmbeddingModel | None = None
 
     def matches(self, query: str) -> bool:
         query_lower = query.lower()

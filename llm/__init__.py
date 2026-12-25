@@ -17,6 +17,7 @@ from .errors import (
 from .hookspecs import hookimpl
 from .models import (
     AsyncConversation,
+    AsyncEmbeddingModel,
     AsyncKeyModel,
     AsyncModel,
     AsyncResponse,
@@ -53,6 +54,7 @@ from .utils import Fragment, schema_dsl
 
 __all__ = [
     "AsyncConversation",
+    "AsyncEmbeddingModel",
     "AsyncKeyModel",
     "AsyncModel",
     "AsyncResponse",
@@ -80,6 +82,7 @@ __all__ = [
     "Toolbox",
     "Usage",
     "assistant",
+    "get_async_embedding_model",
     "get_async_model",
     "get_key",
     "get_model",
@@ -247,11 +250,11 @@ def get_embedding_models_with_aliases() -> list["EmbeddingModelWithAliases"]:
         for alias, model_id in configured_aliases.items():
             extra_model_aliases.setdefault(model_id, []).append(alias)
 
-    def register(model, aliases=None):
+    def register(model, aliases=None, *, async_model=None):
         alias_list = list(aliases or [])
         if model.model_id in extra_model_aliases:
             alias_list.extend(extra_model_aliases[model.model_id])
-        model_aliases.append(EmbeddingModelWithAliases(model, alias_list))
+        model_aliases.append(EmbeddingModelWithAliases(model, alias_list, async_model))
 
     load_plugins()
     pm.hook.register_embedding_models(register=register)
@@ -262,12 +265,33 @@ def get_embedding_models_with_aliases() -> list["EmbeddingModelWithAliases"]:
 def get_embedding_models():
     models = []
 
-    def register(model, aliases=None):
+    def register(model, aliases=None, *, async_model=None):
         models.append(model)
 
     load_plugins()
     pm.hook.register_embedding_models(register=register)
     return models
+
+
+def get_async_embedding_models() -> list[AsyncEmbeddingModel]:
+    "Get all registered async embedding models"
+    return [
+        entry.async_model
+        for entry in get_embedding_models_with_aliases()
+        if entry.async_model is not None
+    ]
+
+
+def get_async_embedding_model(name: str) -> AsyncEmbeddingModel:
+    "Get an async embedding model by name or alias"
+    aliases = get_async_embedding_model_aliases()
+    if name in aliases:
+        return aliases[name]
+    if name in get_embedding_model_aliases():
+        raise UnknownModelError(
+            "Unknown async embedding model (sync model exists): " + name
+        )
+    raise UnknownModelError("Unknown model: " + name)
 
 
 def get_embedding_model(name):
@@ -284,6 +308,16 @@ def get_embedding_model_aliases() -> dict[str, EmbeddingModel]:
         for alias in model_with_aliases.aliases:
             model_aliases[alias] = model_with_aliases.model
         model_aliases[model_with_aliases.model.model_id] = model_with_aliases.model
+    return model_aliases
+
+
+def get_async_embedding_model_aliases() -> dict[str, AsyncEmbeddingModel]:
+    model_aliases = {}
+    for entry in get_embedding_models_with_aliases():
+        if entry.async_model is not None:
+            for alias in entry.aliases:
+                model_aliases[alias] = entry.async_model
+            model_aliases[entry.model.model_id] = entry.async_model
     return model_aliases
 
 
