@@ -40,6 +40,7 @@ dependencies = [
     "pip",
     "pyreadline3; sys_platform == 'win32'",
     "puremagic",
+    "pathspec>=0.12.1",
 ]
 
 [dependency-groups]

@@ -6,11 +6,13 @@ import re
 from unittest.mock import ANY
 
 import click
+import pluggy
 import pytest
 from click.testing import CliRunner
 
 import llm
 from llm import cli, get_fragment_loaders, get_template_loaders, hookimpl, plugins
+from llm.default_plugins import default_fragments
 from llm.tools import llm_time, llm_version
 
 
@@ -99,6 +101,24 @@ def test_register_template_loaders():
         assert get_template_loaders() == {}
 
 
+def test_installed_directory_loader_keeps_prefix(monkeypatch):
+    class DirectoryPlugin:
+        @hookimpl
+        def register_fragment_loaders(self, register):
+            register("dir", llm.Fragment)
+
+    # Installed plugins load before the defaults.
+    pm = pluggy.PluginManager("llm")
+    pm.add_hookspecs(llm.hookspecs)
+    pm.register(DirectoryPlugin())
+    pm.register(default_fragments)
+    monkeypatch.setattr(llm, "pm", pm)
+    assert get_fragment_loaders() == {
+        "dir": llm.Fragment,
+        "dir_1": default_fragments.directory_fragments,
+    }
+
+
 def test_register_fragment_loaders(logs_db, httpx2_mock):
     httpx2_mock.add_response(
         method="HEAD",
@@ -108,7 +128,8 @@ def test_register_fragment_loaders(logs_db, httpx2_mock):
         is_reusable=True,
     )
 
-    assert get_fragment_loaders() == {}
+    defaults = get_fragment_loaders()
+    assert list(defaults) == ["dir"]
 
     def single_fragment(argument):
         "This is the fragment documentation"
@@ -140,6 +161,7 @@ def test_register_fragment_loaders(logs_db, httpx2_mock):
         plugins.pm.register(FragmentLoadersPlugin(), name="FragmentLoadersPlugin")
         loaders = get_fragment_loaders()
         assert loaders == {
+            **defaults,
             "single": single_fragment,
             "three": three_fragments,
             "mixed": fragment_and_attachment,
@@ -170,6 +192,9 @@ def test_register_fragment_loaders(logs_db, httpx2_mock):
             "\n"
             "mixed:\n"
             "  Undocumented\n"
+            "\n"
+            "dir:\n"
+            "  Load text files from a directory, optionally filtered by extension (dir:path,py+md)\n"
         )
         assert result2.output == expected2
 
@@ -195,7 +220,7 @@ def test_register_fragment_loaders(logs_db, httpx2_mock):
 
     finally:
         plugins.pm.unregister(name="FragmentLoadersPlugin")
-        assert get_fragment_loaders() == {}
+        assert get_fragment_loaders() == defaults
 
     # Let's check the database
     assert list(logs_db.query("select content, source from fragments")) == [
