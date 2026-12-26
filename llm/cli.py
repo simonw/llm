@@ -3365,6 +3365,13 @@ def uninstall(packages, yes):
     run_module("pip", run_name="__main__")
 
 
+def _check_embedding_mode(model, mode):
+    try:
+        model._check_mode(mode)
+    except ValueError as ex:
+        raise click.ClickException(str(ex))
+
+
 @cli.command()
 @click.argument("collection", required=False)
 @click.argument("id", required=False)
@@ -3378,6 +3385,11 @@ def uninstall(packages, yes):
     "-m", "--model", help="Embedding model to use", envvar="LLM_EMBEDDING_MODEL"
 )
 @click.option("--key", help="API key to use")
+@click.option(
+    "embedding_mode",
+    "--mode",
+    help="Input type such as query or document, if supported",
+)
 @click.option("--store", is_flag=True, help="Store the text itself in the database")
 @click.option(
     "-d",
@@ -3426,6 +3438,7 @@ def embed(
     input,
     model,
     key,
+    embedding_mode,
     store,
     database,
     content,
@@ -3496,6 +3509,9 @@ def embed(
         except UnknownModelError:
             raise click.ClickException(f"Unknown embedding model: {model}")
 
+    if embedding_mode is not None:
+        _check_embedding_mode(model_obj, embedding_mode)
+
     show_output = True
     if collection and (format_ is None):
         show_output = False
@@ -3518,10 +3534,12 @@ def embed(
 
     if collection_obj:
         embedding = collection_obj.embed(
-            id, content, metadata=metadata, store=store, key=key
+            id, content, metadata=metadata, store=store, key=key, mode=embedding_mode
         )
-    else:
+    elif embedding_mode is None:
         embedding = model_obj.embed(content, key=key)
+    else:
+        embedding = model_obj.embed(content, key=key, mode=embedding_mode)
 
     if show_output:
         if format_ == "json" or format_ is None:
@@ -3593,6 +3611,11 @@ def embed(
 )
 @click.option("--key", help="API key to use")
 @click.option(
+    "embedding_mode",
+    "--mode",
+    help="Input type such as query or document, if supported",
+)
+@click.option(
     "--prepend",
     help="Prepend this string to all content before embedding",
 )
@@ -3618,6 +3641,7 @@ def embed_multi(
     prefix,
     model,
     key,
+    embedding_mode,
     prepend,
     store,
     database,
@@ -3717,6 +3741,8 @@ def embed_multi(
         raise click.ClickException(
             f"Unknown embedding model: {collection_obj.model_id}"
         )
+    if embedding_mode is not None:
+        _check_embedding_mode(collection_obj.model(), embedding_mode)
 
     expected_length = None
     if resolved_attachments:
@@ -3822,7 +3848,7 @@ def embed_multi(
                     content = prepend + content
                 yield id, content or ""
 
-        embed_kwargs = {"store": store, "key": key}
+        embed_kwargs = {"store": store, "key": key, "mode": embedding_mode}
         if batch_size:
             embed_kwargs["batch_size"] = batch_size
         collection_obj.embed_multi(tuples(), **embed_kwargs)
@@ -3867,6 +3893,11 @@ def embed_multi(
     envvar="LLM_EMBEDDINGS_DB",
 )
 @click.option("--prefix", help="Just IDs with this prefix", default="")
+@click.option(
+    "embedding_mode",
+    "--mode",
+    help="Input type such as query or document, if supported",
+)
 def similar(
     collection,
     id,
@@ -3879,6 +3910,7 @@ def similar(
     plain,
     database,
     prefix,
+    embedding_mode,
 ):
     """
     Return top N similar IDs from a collection using cosine similarity.
@@ -3902,6 +3934,9 @@ def similar(
         raise click.UsageError(
             "Attachments cannot be combined with an ID, --content, --input or --binary"
         )
+
+    if id and embedding_mode is not None:
+        raise click.UsageError("--mode cannot be used with an ID")
 
     if not id and not content and not input and not resolved_attachments:
         raise click.ClickException("Must provide content or an ID for the comparison")
@@ -3940,7 +3975,11 @@ def similar(
         if not content:
             raise click.ClickException("No content provided")
         try:
-            results = collection_obj.similar(content, number, prefix=prefix)
+            if embedding_mode is not None:
+                _check_embedding_mode(collection_obj.model(), embedding_mode)
+            results = collection_obj.similar(
+                content, number, prefix=prefix, mode=embedding_mode
+            )
         except UnknownModelError:
             raise click.ClickException(
                 f"Unknown embedding model: {collection_obj.model_id}"

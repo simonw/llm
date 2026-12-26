@@ -72,6 +72,27 @@ cat file.txt | llm embed -m all-MiniLM-L6-v2
 
 [Execute Jina embeddings with a CLI using llm-embed-jina](https://simonwillison.net/2023/Oct/26/llm-embed-jina/#how-i-built-the-plugin) talks through a similar process to add support for the [Jina embeddings models](https://jina.ai/news/jina-ai-launches-worlds-first-open-source-8k-text-embedding-rivaling-openai/).
 
+(embeddings-writing-plugins-modes)=
+## Models with modes
+
+Some models embed stored documents differently from search queries. Declare the supported modes like this:
+
+```python
+class ModesEmbeddingModel(llm.EmbeddingModel):
+    model_id = "modes"
+    modes = ("document", "query")
+    default_document_mode = "document"
+    default_query_mode = "query"
+
+    def embed_batch(self, items, *, key=None, mode=None):
+        # mode is one of the strings in self.modes
+        ...
+```
+
+LLM uses `default_document_mode` when embedding content and `default_query_mode` for the content passed to `llm similar` or `Collection.similar()`. The names of the modes are up to the model. Users can pick a different one with `--mode` or `mode=`.
+
+`mode=` is only passed to models that declare `modes`, so other models do not need to accept it.
+
 ## Embedding binary content
 
 If your model can embed binary content, use the `supports_binary` property to indicate that:

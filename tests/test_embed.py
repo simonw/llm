@@ -518,3 +518,85 @@ def test_embed_multi_with_metadata_keeps_completed_batches_on_mismatch(db_factor
         collection.embed_multi_with_metadata(entries, batch_size=2)
     # First batch committed, mismatched second batch did not
     assert collection.count() == 2
+
+
+class ModesEmbeddingModel(llm.EmbeddingModel):
+    model_id = "modes"
+    modes = ("document", "query", "clustering")
+    default_document_mode = "document"
+    default_query_mode = "query"
+
+    def __init__(self):
+        self.modes_used = []
+
+    def embed_batch(self, items, *, key=None, mode=None):
+        items = list(items)
+        self.modes_used.append(mode)
+        return ([float(len(item)), 1.0] for item in items)
+
+
+def test_embed_mode_python_api():
+    model = ModesEmbeddingModel()
+    model.embed("a")
+    list(model.embed_multi(["a", "b"]))
+    model.embed("a", mode="clustering")
+    list(model.embed_multi(["a"], batch_size=1, mode="query"))
+    assert model.modes_used == ["document", "document", "clustering", "query"]
+
+
+def test_collection_mode():
+    model = ModesEmbeddingModel()
+    collection = llm.Collection("test", model=model)
+    collection.embed("1", "one")
+    collection.embed_multi([("2", "two")])
+    collection.similar("query")
+    collection.similar("query", mode="clustering")
+    collection.embed("3", "three", mode="clustering")
+    collection.embed_multi([("4", "four")], mode="clustering")
+    # similar_by_id() uses the stored vector, so nothing is embedded
+    collection.similar_by_id("1")
+    assert model.modes_used == [
+        "document",
+        "document",
+        "query",
+        "clustering",
+        "clustering",
+        "clustering",
+    ]
+
+
+def test_mode_for_plugin_without_key_argument():
+    class NoKeyModesModel(ModesEmbeddingModel):
+        def embed_batch(self, items, *, mode=None):
+            self.modes_used.append(mode)
+            return ([1.0] for _ in items)
+
+    model = NoKeyModesModel()
+    model.embed("a")
+    assert model.modes_used == ["document"]
+
+
+@pytest.mark.parametrize(
+    "model,message",
+    (
+        (
+            ModesEmbeddingModel(),
+            "Unknown mode 'bad', expected one of: document, query, clustering",
+        ),
+        (TypedAttachmentEmbeddingModel(), "This model does not support modes"),
+    ),
+)
+def test_invalid_mode(model, message):
+    collection = llm.Collection("test", model=model)
+    collection.embed("1", "one")
+    for call in (
+        lambda: model.embed("a", mode="bad"),
+        lambda: list(model.embed_multi(["a"], mode="bad")),
+        # Unchanged content is skipped, but a bad mode should still be reported
+        lambda: collection.embed("1", "one", mode="bad"),
+        lambda: collection.embed_multi([("1", "one")], mode="bad"),
+        lambda: collection.similar("a", mode="bad"),
+    ):
+        with pytest.raises(ValueError) as ex:
+            call()
+        assert str(ex.value) == message

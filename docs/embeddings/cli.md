@@ -76,6 +76,17 @@ llm embed -m multimodal-embedding-model \
 
 `llm embed` accepts one typed attachment at a time. Attachment options cannot be combined with `-c/--content`, `-i/--input`, or `--binary`. The older `--binary` interface remains available for embedding plugins that accept an untyped byte string.
 
+(embeddings-cli-modes)=
+### Modes
+
+Some embedding models treat stored documents and search queries differently. For these models `llm embed` and `llm embed-multi` use the model's document mode, and `llm similar` uses its query mode. Use `--mode` to pick another mode supported by the model:
+
+```bash
+llm embed -m model-with-modes -c 'hello world' --mode clustering
+```
+
+The mode is not stored in the database. Content that is already stored under the same ID is skipped, even if you pass a different `--mode`.
+
 (embeddings-collections)=
 ### Storing embeddings in SQLite
 

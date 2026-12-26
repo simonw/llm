@@ -100,6 +100,13 @@ class Collection:
 
         return cast(EmbeddingModel, self._model)
 
+    def _mode_kwargs(self, mode: str | None) -> dict[str, Any]:
+        # mode= is left out when unset, so models without modes are called as before
+        if mode is None:
+            return {}
+        self.model()._check_mode(mode)
+        return {"mode": mode}
+
     def count(self) -> int:
         """
         Count the number of items in the collection.
@@ -149,6 +156,7 @@ class Collection:
         store: bool = False,
         *,
         key: str | None = None,
+        mode: str | None = None,
     ) -> None:
         """
         Embed value and store it in the collection with a given ID.
@@ -159,9 +167,11 @@ class Collection:
             metadata (dict, optional): Metadata to be stored
             store (bool, optional): Whether to store the value in the content or content_blob column
             key (str, optional): API key or stored key alias to use
+            mode (str, optional): Input type, defaults to the model's default_document_mode
         """
         from llm import encode
 
+        mode_kwargs = self._mode_kwargs(mode)
         value = self._materialize(value)
         content_hash = self.content_hash(value)
         if self.db["embeddings"].count_where(
@@ -169,7 +179,7 @@ class Collection:
             [content_hash, self.id, id],
         ):
             return
-        embedding = self.model().embed(value, key=key)
+        embedding = self.model().embed(value, key=key, **mode_kwargs)
         cast(Table, self.db["embeddings"]).insert(
             {
                 "collection_id": self.id,
@@ -198,6 +208,7 @@ class Collection:
         batch_size: int = 100,
         *,
         key: str | None = None,
+        mode: str | None = None,
     ) -> None:
         """
         Embed multiple texts and store them in the collection with given IDs.
@@ -207,12 +218,14 @@ class Collection:
             store (bool, optional): Whether to store the text in the content column
             batch_size (int, optional): custom maximum batch size to use
             key (str, optional): API key or stored key alias to use
+            mode (str, optional): Input type, defaults to the model's default_document_mode
         """
         self.embed_multi_with_metadata(
             ((id, value, None) for id, value in entries),
             store=store,
             batch_size=batch_size,
             key=key,
+            mode=mode,
         )
 
     def embed_multi_with_metadata(
@@ -222,6 +235,7 @@ class Collection:
         batch_size: int = 100,
         *,
         key: str | None = None,
+        mode: str | None = None,
     ) -> None:
         """
         Embed multiple values along with metadata and store them in the collection with given IDs.
@@ -231,9 +245,11 @@ class Collection:
             store (bool, optional): Whether to store the value in the content or content_blob column
             batch_size (int, optional): custom maximum batch size to use
             key (str, optional): API key or stored key alias to use
+            mode (str, optional): Input type, defaults to the model's default_document_mode
         """
         import llm
 
+        mode_kwargs = self._mode_kwargs(mode)
         batch_size = min(batch_size, (self.model().batch_size or batch_size))
         iterator = iter(entries)
         collection_id = self.id
@@ -264,7 +280,9 @@ class Collection:
                 if (item[0], content_hash) not in existing_items
             ]
             embeddings = list(
-                self.model().embed_multi((item[1] for item in filtered_batch), key=key)
+                self.model().embed_multi(
+                    (item[1] for item in filtered_batch), key=key, **mode_kwargs
+                )
             )
             if len(embeddings) != len(filtered_batch):
                 raise ValueError(
@@ -401,6 +419,8 @@ class Collection:
         value: str | bytes | Attachment,
         number: int = 10,
         prefix: str | None = None,
+        *,
+        mode: str | None = None,
     ) -> list[Entry]:
         """
         Find similar items in the collection by a given value.
@@ -409,11 +429,15 @@ class Collection:
             value (str, bytes or Attachment): value to search by
             number (int, optional): Number of similar items to return
             prefix: (str, optional): Filter results to IDs with this prefix
+            mode (str, optional): Input type, defaults to the model's default_query_mode
 
         Returns:
             list: List of Entry objects
         """
-        comparison_vector = self.model().embed(self._materialize(value))
+        if mode is None:
+            mode = self.model().default_query_mode
+        mode_kwargs = self._mode_kwargs(mode)
+        comparison_vector = self.model().embed(self._materialize(value), **mode_kwargs)
         return self.similar_by_vector(comparison_vector, number, prefix=prefix)
 
     @classmethod
