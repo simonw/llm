@@ -236,3 +236,92 @@ def test_fragment_url_user_agent(mocked_openai_chat, user_path):
     llm_version = version("llm")
     expected_user_agent = f"llm/{llm_version} (https://llm.datasette.io/)"
     assert fragment_request.headers["User-Agent"] == expected_user_agent
+
+
+@pytest.mark.parametrize("suffix", ["", ",py+md"])
+def test_directory_fragments(tmp_path, monkeypatch, logs_db, suffix):
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "my-project"
+    src = project / "src"
+    src.mkdir(parents=True)
+    (src / "app.py").write_text("print(42)")
+    (project / "README.md").write_text("Example")
+    (project / "notes.txt").write_text("Notes")
+    (project / ".env").write_text("secret")
+    (project / ".hidden").mkdir()
+    (project / ".hidden" / "private.py").write_text("secret")
+    (project / "binary.py").write_bytes(b"abc\x00def")
+    (project / "invalid.md").write_bytes(b"\xff")
+    (project / ".gitignore").write_text("*.local.py\nbuild/\n")
+    (src / "config.local.py").write_text("secret")
+    (src / ".gitignore").write_text("/generated.py\n")
+    (src / "generated.py").write_text("generated")
+    (project / "build").mkdir()
+    (project / "build" / "output.py").write_text("generated")
+
+    result = CliRunner().invoke(
+        cli, ["-m", "echo", "-f", "dir:my-project" + suffix, "Summarize"]
+    )
+    assert result.exit_code == 0, result.output
+    expected = {"README.md": "Example"}
+    if not suffix:
+        expected["notes.txt"] = "Notes"
+    expected["src/app.py"] = "print(42)"
+    fragments = [f"{name}\n---\n{text}\n---" for name, text in expected.items()]
+    assert json.loads(result.output)["prompt"] == "\n".join(fragments + ["Summarize"])
+    assert [
+        row["source"]
+        for row in logs_db.query("select source from fragments order by id")
+    ] == [str((project / name).resolve()) for name in expected]
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="Symlinks can require privileges on Windows"
+)
+def test_directory_fragment_skips_symlinks(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "hello.txt").write_text("hello")
+    (tmp_path / "private.txt").write_text("private")
+    (project / "file").symlink_to(tmp_path / "private.txt")
+    (project / "loop").symlink_to(tmp_path, target_is_directory=True)
+    result = CliRunner().invoke(cli, ["-m", "echo", "-f", f"dir:{project}"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["prompt"] == "hello.txt\n---\nhello\n---"
+
+
+@pytest.mark.parametrize(
+    "argument, error",
+    [
+        ("", "Specify a directory"),
+        ("missing", "Not a directory"),
+        ("project,", "Specify an extension"),
+        ("project,py", "No matching text files"),
+    ],
+)
+def test_directory_fragment_errors(tmp_path, monkeypatch, argument, error):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "project").mkdir()
+    result = CliRunner().invoke(cli, ["-m", "echo", "-f", "dir:" + argument])
+    assert result.exit_code == 1
+    assert error in result.output
+
+
+def test_directory_fragment_inherits_gitignore(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".gitignore").write_text("src/*.txt\n/private/\n")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "secret.txt").write_text("secret")
+    (src / ".gitignore").write_text("!public.txt\n")
+    (src / "public.txt").write_text("hello")
+    runner = CliRunner()
+    result = runner.invoke(cli, ["-m", "echo", "--sf", f"dir:{src}", "Summarize"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["system"] == "public.txt\n---\nhello\n---"
+
+    private = tmp_path / "private"
+    src.rename(private)
+    result = runner.invoke(cli, ["-m", "echo", "-f", f"dir:{private}"])
+    assert result.exit_code == 1
+    assert "No matching text files" in result.output

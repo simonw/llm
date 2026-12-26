@@ -243,6 +243,7 @@ For everything else, see [the llm tag](https://simonwillison.net/tags/llm/) on m
   * [Template loaders from plugins](https://llm.datasette.io/en/stable/templates.html#template-loaders-from-plugins)
 * [Fragments](https://llm.datasette.io/en/stable/fragments.html)
   * [Using fragments in a prompt](https://llm.datasette.io/en/stable/fragments.html#using-fragments-in-a-prompt)
+  * [Using files from a directory](https://llm.datasette.io/en/stable/fragments.html#using-files-from-a-directory)
   * [Using fragments in chat](https://llm.datasette.io/en/stable/fragments.html#using-fragments-in-chat)
   * [Browsing fragments](https://llm.datasette.io/en/stable/fragments.html#browsing-fragments)
   * [Setting aliases for fragments](https://llm.datasette.io/en/stable/fragments.html#setting-aliases-for-fragments)

@@ -11,6 +11,7 @@ Fragments can be specified using several different mechanisms:
 
 - URLs to text files online
 - Paths to text files on disk
+- Directories of text files using `dir:path`
 - Aliases that have been attached to a specific fragment
 - Hash IDs of stored fragments, where the ID is the SHA256 hash of the fragment content
 - Fragments that are provided by custom plugins - these look like `plugin-name:argument`
@@ -46,6 +47,29 @@ llm -f - 'extract the metadata' < setup.py
 This will read the contents of `setup.py` from standard input and use it as a fragment.
 
 Fragments can also be used as part of your system prompt. Use `--sf value` or `--system-fragment value` instead of `-f`.
+
+## Using files from a directory
+
+Use `dir:` to include each text file in a directory and its subdirectories as a separate fragment. Each fragment starts with the file's relative path so the model can tell files apart.
+
+```bash
+llm -f dir:my-project 'How is this project organized?'
+```
+
+To limit the files to certain extensions, add a comma followed by one or more extensions separated by `+`. This example includes only `.py` and `.md` files:
+
+```bash
+llm -f dir:my-project,py+md 'Which functions are missing from the documentation?'
+```
+
+The built-in loader skips dotfiles, hidden directories, symbolic links, files that contain null bytes and files that cannot be read as UTF-8. It applies `.gitignore` rules in the directory tree, including those from parent directories up to the Git repository root.
+
+Check the directory for sensitive files before sending its contents to a model. To preview the prompt locally you can use the [llm-echo plugin](https://github.com/simonw/llm-echo):
+
+```bash
+llm install llm-echo
+llm -m echo --no-log -f dir:my-project,py+md 'Summarize this project'
+```
 
 ## Using fragments in chat
 
@@ -196,7 +220,7 @@ See the {ref}`register_fragment_loaders() plugin hook <plugin-hooks-register-fra
 (fragments-loaders)=
 ## Listing available fragment prefixes
 
-The `llm fragments loaders` command shows all prefixes that have been installed by plugins, along with their documentation:
+The `llm fragments loaders` command lists the built-in directory loader and any loaders installed by plugins, along with their documentation:
 
 ```bash
 llm install llm-fragments-github
@@ -214,4 +238,7 @@ issue:
 
   Argument is either "owner/repo/NUMBER"
   or "https://github.com/owner/repo/issues/NUMBER"
+
+dir:
+  Load text files from a directory, optionally filtered by extension (dir:path,py+md)
 ```
