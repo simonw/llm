@@ -274,8 +274,12 @@ def output_rows_as_json(rows, nl=False, compact=False, json_cols=()):
     Yields:
     - Stream of strings to be output
     """
-    current_iter, next_iter = itertools.tee(rows, 2)
-    next(next_iter, None)
+    if nl:
+        # Each line stands alone, so don't wait for the next row.
+        current_iter, next_iter = rows, ()
+    else:
+        current_iter, next_iter = itertools.tee(rows, 2)
+        next(next_iter, None)
     first = True
 
     for row, next_row in itertools.zip_longest(current_iter, next_iter):
