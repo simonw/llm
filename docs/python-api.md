@@ -249,9 +249,11 @@ def delete_files(path: str) -> str:
     return "deleted"
 ```
 
-Unlike other exceptions - which are converted into `"Error: ..."` tool results and sent back to the model - `PauseChain` propagates out of the chain to your code. No provider call is made with a placeholder result. Before re-raising, the framework populates two attributes:
+You can also raise `llm.PauseChain` in a `before_call` hook to request approval before a tool runs. This lets one hook handle approval for several tools, including tools provided by plugins. The hook runs again when you resume the chain.
 
-- `pause.tool_call` - the `llm.ToolCall` whose implementation paused
+Other exceptions raised by a tool implementation are converted into `"Error: ..."` tool results and sent back to the model. `PauseChain` propagates out of the chain to your code. No provider call is made with a placeholder result. Before re-raising, the framework populates two attributes:
+
+- `pause.tool_call` - the `llm.ToolCall` that paused
 - `pause.tool_results` - results of sibling calls in the same batch that completed
 
 ```python

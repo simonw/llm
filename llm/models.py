@@ -468,14 +468,12 @@ class CancelToolCall(Exception):
 
 
 class PauseChain(Exception):
-    """Raise inside a tool implementation to pause the chain.
+    """Raise inside a tool or its ``before_call`` hook to pause the chain.
 
-    Unlike other exceptions - which are converted into error ToolResults
-    and sent back to the model - PauseChain propagates out of
-    ``execute_tool_calls()`` and ``chain()``. Before it is re-raised the
-    framework populates two attributes:
+    PauseChain propagates out of ``execute_tool_calls()`` and ``chain()``.
+    Before it is re-raised the framework populates two attributes:
 
-    - ``tool_call``: the ToolCall whose implementation paused
+    - ``tool_call``: the ToolCall that paused
     - ``tool_results``: ToolResults of sibling calls in the same batch
       that completed
 
@@ -1962,7 +1960,7 @@ class Response(_BaseResponse):
         list instead of ``self.prompt.tools`` (used when a rehydrated
         response has pending calls but no tool implementations).
         """
-        tool_results = []
+        tool_results: list[ToolResult] = []
         effective_before_call = self.before_call
         effective_after_call = self.after_call
         if before_call is not None:
@@ -1996,6 +1994,10 @@ class Response(_BaseResponse):
                             "Asynchronous 'before_call' callback provided to a synchronous tool execution context. "
                             "Please use an async chain/response or a synchronous callback."
                         )
+                except PauseChain as ex:
+                    ex.tool_call = tool_call
+                    ex.tool_results = list(tool_results)
+                    raise
                 except CancelToolCall as ex:
                     tool_results.append(
                         ToolResult(
@@ -2393,6 +2395,10 @@ class AsyncResponse(_BaseResponse):
                         cb = effective_before_call(tool, tc)
                         if inspect.isawaitable(cb):
                             await cb
+                    except PauseChain as ex:
+                        ex.tool_call = tc
+                        paused.append((idx, ex))
+                        break
                     except CancelToolCall as ex:
                         indexed_results.append(
                             (
@@ -2433,6 +2439,9 @@ class AsyncResponse(_BaseResponse):
                             cb = effective_before_call(tool, tc)
                             if inspect.isawaitable(cb):
                                 await cb
+                        except PauseChain as ex:
+                            ex.tool_call = tc
+                            raise
                         except CancelToolCall as ex:
                             return idx, ToolResult(
                                 name=tc.name,
@@ -2492,6 +2501,10 @@ class AsyncResponse(_BaseResponse):
                         cb = effective_before_call(tool, tc)
                         if inspect.isawaitable(cb):
                             await cb
+                    except PauseChain as ex:
+                        ex.tool_call = tc
+                        paused.append((idx, ex))
+                        break
                     except CancelToolCall as ex:
                         indexed_results.append(
                             (

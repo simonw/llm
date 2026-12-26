@@ -11,6 +11,72 @@ from llm.parts import Message, TextPart, ToolCallPart, ToolResultPart
 # ---- PauseChain ----
 
 
+def test_pause_in_before_call_preserves_completed_results():
+    executed = []
+
+    def record(value: str):
+        executed.append(value)
+        return value
+
+    def before(tool, tool_call):
+        if tool_call.arguments["value"] == "second":
+            raise llm.PauseChain("waiting for approval")
+
+    calls = [
+        {"name": "record", "arguments": {"value": value}}
+        for value in ("first", "second", "third")
+    ]
+    chain = llm.get_model("echo").chain(
+        json.dumps({"tool_calls": calls}), tools=[record], before_call=before
+    )
+    with pytest.raises(llm.PauseChain) as exc_info:
+        chain.text()
+
+    pause = exc_info.value
+    assert executed == ["first"]
+    assert pause.tool_call is not None
+    assert pause.tool_call.arguments == {"value": "second"}
+    assert [result.output for result in pause.tool_results] == ["first"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["inline", "concurrent", "missing"])
+async def test_async_pause_in_before_call_preserves_sibling(target):
+    completed = []
+
+    async def sibling():
+        await asyncio.sleep(0)
+        return "done"
+
+    def inline():
+        pytest.fail("paused tool should not run")
+
+    async def concurrent():
+        pytest.fail("paused tool should not run")
+
+    async def before(tool, tool_call):
+        if tool_call.name == target:
+            raise llm.PauseChain("waiting for approval")
+
+    def after(tool, tool_call, result):
+        completed.append(result)
+
+    chain = llm.get_async_model("echo").chain(
+        json.dumps({"tool_calls": [{"name": "sibling"}, {"name": target}]}),
+        tools=[sibling, inline, concurrent],
+        before_call=before,
+        after_call=after,
+    )
+    with pytest.raises(llm.PauseChain) as exc_info:
+        await chain.text()
+
+    pause = exc_info.value
+    assert [result.name for result in completed] == ["sibling"]
+    assert pause.tool_call is not None
+    assert pause.tool_call.name == target
+    assert pause.tool_results == completed
+
+
 def test_pause_chain_sync_model():
     after_calls = []
 
