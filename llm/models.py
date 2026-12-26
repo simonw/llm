@@ -3655,6 +3655,14 @@ class EmbeddingModel(ABC, _get_key_mixin):
     attachment_types: set[str] | frozenset[str] = frozenset()
     batch_size: int | None = None
 
+    def content_to_embed(self, text: str) -> str:
+        "Format text for embedding when adding it to a collection."
+        return text
+
+    def query_to_embed(self, text: str) -> str:
+        "Format text for embedding when searching a collection."
+        return text
+
     def _check(self, item: str | bytes | Attachment):
         if isinstance(item, Attachment):
             # supports_binary predates typed attachments. Continue to accept an

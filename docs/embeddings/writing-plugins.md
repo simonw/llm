@@ -16,7 +16,7 @@ The following example uses the [sentence-transformers](https://github.com/UKPLab
 
 ```{eval-rst}
 .. autoclass:: llm.EmbeddingModel
-   :members: embed, embed_multi, embed_batch
+   :members: embed, embed_multi, embed_batch, content_to_embed, query_to_embed
 ```
 
 ```python
@@ -71,6 +71,25 @@ cat file.txt | llm embed -m all-MiniLM-L6-v2
 [llm-sentence-transformers](https://github.com/simonw/llm-sentence-transformers) is a complete example of a plugin that provides an embedding model.
 
 [Execute Jina embeddings with a CLI using llm-embed-jina](https://simonwillison.net/2023/Oct/26/llm-embed-jina/#how-i-built-the-plugin) talks through a similar process to add support for the [Jina embeddings models](https://jina.ai/news/jina-ai-launches-worlds-first-open-source-8k-text-embedding-rivaling-openai/).
+
+## Different formats for content and queries
+
+Some models, such as [intfloat/e5-large-v2](https://huggingface.co/intfloat/e5-large-v2), expect a `passage: ` prefix on the text you index and a `query: ` prefix on the text you search for. You can add these prefixes by overriding two methods on your embedding model.
+
+```python
+class E5Model(SentenceTransformerModel):
+    def content_to_embed(self, text: str) -> str:
+        return "passage: " + text
+
+    def query_to_embed(self, text: str) -> str:
+        return "query: " + text
+```
+
+Collections call `content_to_embed()` when adding text, including in batches, and `query_to_embed()` when searching with `.similar()`. Both methods return the text unchanged by default.
+
+The collection still stores and hashes the original text. If you change how a plugin formats content, embed your data into a new collection to apply the change to existing items.
+
+Binary data, attachments and direct calls to `model.embed()` and `model.embed_multi()` bypass these methods.
 
 ## Embedding binary content
 

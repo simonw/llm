@@ -131,6 +131,48 @@ def test_embed_attachment_rejected_without_attachment_or_binary_support():
         model.embed(llm.Attachment(type="image/png", content=b"png"))
 
 
+@pytest.fixture
+def prefixed_collection(db_factory, embed_demo):
+    embed_demo.content_to_embed = lambda text: "passage: " + text
+    embed_demo.query_to_embed = lambda text: "query: " + text
+    return llm.Collection("test", db_factory(memory=True), model=embed_demo)
+
+
+def test_collection_content_and_query_formats(prefixed_collection, embed_demo):
+    collection = prefixed_collection
+    collection.embed("1", "first", store=True)
+    collection.embed_multi([("1", "first"), ("2", "second")], store=True)
+    collection.similar("first")
+    collection.similar_by_id("1")
+    assert embed_demo.embedded_content == [
+        "passage: first",
+        "passage: second",
+        "query: first",
+    ]
+    for id, text in [("1", "first"), ("2", "second")]:
+        row = collection.db["embeddings"].get((collection.id, id))
+        assert row["content"] == text
+        assert row["content_hash"] == collection.content_hash(text)
+
+
+def test_collection_text_formats_skip_binary_and_attachments(
+    prefixed_collection, embed_demo
+):
+    collection = prefixed_collection
+    image = llm.Attachment(type="image/png", content=b"image")
+    collection.embed("1", b"binary")
+    collection.embed_multi([("2", image), ("3", "text")])
+    collection.similar(image)
+    collection.similar(b"binary")
+    assert embed_demo.embedded_content == [
+        b"binary",
+        b"image",
+        "passage: text",
+        b"image",
+        b"binary",
+    ]
+
+
 def test_embed_store(collection):
     collection.embed("3", "hello world again", store=True)
     assert collection.db["embeddings"].count == 3
