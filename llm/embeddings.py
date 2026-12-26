@@ -169,7 +169,10 @@ class Collection:
             [content_hash, self.id, id],
         ):
             return
-        embedding = self.model().embed(value, key=key)
+        model = self.model()
+        embedding = model.embed(
+            model.content_to_embed(value) if isinstance(value, str) else value, key=key
+        )
         cast(Table, self.db["embeddings"]).insert(
             {
                 "collection_id": self.id,
@@ -234,7 +237,8 @@ class Collection:
         """
         import llm
 
-        batch_size = min(batch_size, (self.model().batch_size or batch_size))
+        model = self.model()
+        batch_size = min(batch_size, (model.batch_size or batch_size))
         iterator = iter(entries)
         collection_id = self.id
         while True:
@@ -263,9 +267,11 @@ class Collection:
                 for item, content_hash in items_and_hashes
                 if (item[0], content_hash) not in existing_items
             ]
-            embeddings = list(
-                self.model().embed_multi((item[1] for item in filtered_batch), key=key)
+            values = (
+                model.content_to_embed(value) if isinstance(value, str) else value
+                for _, value, _ in filtered_batch
             )
+            embeddings = list(model.embed_multi(values, key=key))
             if len(embeddings) != len(filtered_batch):
                 raise ValueError(
                     f"Expected {len(filtered_batch)} embeddings, "
@@ -413,7 +419,11 @@ class Collection:
         Returns:
             list: List of Entry objects
         """
-        comparison_vector = self.model().embed(self._materialize(value))
+        model = self.model()
+        value = self._materialize(value)
+        if isinstance(value, str):
+            value = model.query_to_embed(value)
+        comparison_vector = model.embed(value)
         return self.similar_by_vector(comparison_vector, number, prefix=prefix)
 
     @classmethod
