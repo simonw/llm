@@ -1145,6 +1145,16 @@ def test_duplicate_content_embedded_only_once(db_factory, embed_demo):
     assert len(embed_demo.embedded_content) == 4
 
 
+def test_embed_legacy_override_without_mode(user_path, embed_demo, monkeypatch):
+    def legacy_embed(item, *, key=None):
+        return [len(item)]
+
+    monkeypatch.setattr(embed_demo, "embed", legacy_embed)
+    result = CliRunner().invoke(cli, ["embed", "-m", "embed-demo", "-c", "hello"])
+    assert result.exit_code == 0, result.exception
+    assert json.loads(result.output) == [5]
+
+
 class ModesCliModel(EmbeddingModel):
     model_id = "modes-cli"
     modes = ("document", "query", "clustering")

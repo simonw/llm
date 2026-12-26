@@ -3536,6 +3536,8 @@ def embed(
         embedding = collection_obj.embed(
             id, content, metadata=metadata, store=store, key=key, mode=embedding_mode
         )
+    elif embedding_mode is None:
+        embedding = model_obj.embed(content, key=key)
     else:
         embedding = model_obj.embed(content, key=key, mode=embedding_mode)
 
