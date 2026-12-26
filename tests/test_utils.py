@@ -12,11 +12,23 @@ from llm.utils import (
     instantiate_from_spec,
     maybe_fenced_code,
     monotonic_ulid,
+    output_rows_as_json,
     resolve_schema_input,
     schema_dsl,
     simplify_usage_dict,
     truncate_string,
 )
+
+
+def test_json_lines_do_not_read_ahead():
+    def rows():
+        yield {"content": '{"id": 1}'}
+        raise RuntimeError("second row failed")
+
+    lines = output_rows_as_json(rows(), nl=True, json_cols={"content"})
+    assert json.loads(next(lines)) == {"content": {"id": 1}}
+    with pytest.raises(RuntimeError, match="second row failed"):
+        next(lines)
 
 
 @pytest.mark.parametrize(
