@@ -53,6 +53,7 @@ from llm import (
     get_model,
     get_model_aliases,
     get_models_with_aliases,
+    get_plugin_templates,
     get_plugins,
     get_template_loaders,
     get_tools,
@@ -2599,14 +2600,16 @@ def templates():
 def templates_list():
     "List available prompt templates"
     path = template_dir()
-    pairs = []
+    by_name = get_plugin_templates()
     for file in path.glob("*.yaml"):
         name = file.stem
         try:
-            template = load_template(name)
+            by_name[name] = load_template(name)
         except LoadTemplateError:
-            # Skip invalid templates
-            continue
+            # An invalid local template still masks a plugin template.
+            by_name.pop(name, None)
+    pairs = []
+    for name, template in by_name.items():
         text = []
         if template.system:
             text.append(f"system: {template.system}")
@@ -4454,6 +4457,9 @@ def load_template(name: str) -> Template:
         # Look for template in template_dir()
         path = template_dir() / f"{name}.yaml"
     if not path.exists():
+        template = get_plugin_templates().get(name)
+        if template is not None:
+            return template
         raise LoadTemplateError(f"Invalid template: {name}")
     content = _read_text_file(path)
     template_obj = _parse_yaml_template(name, content)

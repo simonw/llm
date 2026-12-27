@@ -91,13 +91,13 @@ The option can be repeated to combine templates. They are applied from left to r
 llm -t model-and-options -t summarize 'Text to summarize'
 ```
 
-Note that templates loaded via URLs will have any `functions:` keys ignored, to avoid accidentally executing arbitrary code. This restriction also applies to templates loaded via the {ref}`template loaders plugin mechanism <plugin-hooks-register-template-loaders>`.
+To avoid accidentally executing arbitrary code, LLM ignores the `functions:` key in templates loaded from URLs or supplied by plugins through {ref}`register_templates() <plugin-hooks-register-templates>` or {ref}`template loaders <plugin-hooks-register-template-loaders>`.
 
 (prompt-templates-list)=
 
 ## Listing available templates
 
-This command lists all available templates:
+This command lists both local templates and templates registered by installed plugins. If a local template has the same name as a plugin template, the local one takes precedence.
 ```bash
 llm templates
 ```

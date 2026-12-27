@@ -20,6 +20,11 @@ def register_embedding_models(register):
 
 
 @hookspec
+def register_templates():
+    "Return a list of named llm.Template instances"
+
+
+@hookspec
 def register_template_loaders(register):
     "Register additional template loaders with prefixes"
 

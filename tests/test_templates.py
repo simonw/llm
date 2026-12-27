@@ -56,6 +56,53 @@ def test_templates_list_no_templates_found():
     assert result.output == ""
 
 
+def test_plugin_templates(templates_path):
+    class TemplatesPlugin:
+        @hookimpl
+        def register_templates(self):
+            return [
+                Template(name="greet", prompt="Hello $input"),
+                Template(name="greet", prompt="Hi $input"),
+                Template(name="brief", system="Keep it short"),
+            ]
+
+    runner = CliRunner()
+    plugin = TemplatesPlugin()
+    pm.register(plugin)
+    try:
+        result = runner.invoke(cli, ["templates"])
+        assert result.exit_code == 0
+        assert result.output == (
+            "brief   : system: Keep it short\n"
+            "greet   : Hello $input\n"
+            "greet_1 : Hi $input\n"
+        )
+        result = runner.invoke(cli, ["templates", "show", "greet_1"])
+        assert result.exit_code == 0
+        assert yaml.safe_load(result.output) == {
+            "name": "greet_1",
+            "prompt": "Hi $input",
+        }
+
+        result = runner.invoke(cli, ["-m", "echo", "-t", "greet", "Sam"])
+        assert result.exit_code == 0
+        assert json.loads(result.output)["prompt"] == "Hello Sam"
+
+        # Local templates take precedence, even if they are invalid.
+        (templates_path / "greet.yaml").write_text("Welcome $input", "utf-8")
+        (templates_path / "brief.yaml").write_text("unknown: field", "utf-8")
+        result = runner.invoke(cli, ["templates", "list"])
+        assert result.exit_code == 0
+        assert result.output == "greet   : Welcome $input\ngreet_1 : Hi $input\n"
+        result = runner.invoke(cli, ["templates", "show", "brief"])
+        assert result.exit_code == 1
+        result = runner.invoke(cli, ["-m", "echo", "-t", "greet", "Sam"])
+        assert result.exit_code == 0
+        assert json.loads(result.output)["prompt"] == "Welcome Sam"
+    finally:
+        pm.unregister(plugin)
+
+
 @pytest.mark.parametrize("args", (["templates", "list"], ["templates"]))
 def test_templates_list(templates_path, args):
     (templates_path / "one.yaml").write_text("template one", "utf-8")
@@ -533,6 +580,7 @@ class GreetingsPlugin:
         # Loaded from URL or plugin = functions: should not work
         ("url", True, False),
         ("plugin", True, False),
+        ("registered", True, False),
     ),
 )
 def test_tools_in_templates(
@@ -571,10 +619,14 @@ def test_tools_in_templates(
             is_reusable=True,
         )
         args = ["-t", "https://example.com/test.yaml"]
-    elif source == "plugin":
+    elif source in ("plugin", "registered"):
 
         class LoadTemplatePlugin:
             __name__ = "LoadTemplatePlugin"
+
+            @hookimpl
+            def register_templates(self):
+                return [Template(**yaml.safe_load(template_yaml))]
 
             @hookimpl
             def register_template_loaders(self, register):
@@ -593,7 +645,7 @@ def test_tools_in_templates(
         def after():
             pm.unregister(name="test-tools-in-templates")
 
-        args = ["-t", "tool-template:"]
+        args = ["-t", "tool-template:" if source == "plugin" else "test"]
 
     before()
     pm.register(GreetingsPlugin(), name="greetings-plugin")
