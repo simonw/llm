@@ -140,6 +140,22 @@ def test_embed_store(collection):
     )
 
 
+def test_embed_same_content_new_id_is_stored(collection):
+    # collection fixture already holds (1, "hello world")
+    # The dedup skip must only apply to the same id, not to any
+    # row in the collection with the same content hash - see #1789
+    collection.embed("3", "hello world")
+    assert collection.db["embeddings"].count == 3
+    assert next(collection.db["embeddings"].rows_where("id = ?", ["3"]))["id"] == "3"
+
+
+def test_embed_same_id_same_content_is_noop(collection):
+    # Re-embedding the same id with unchanged content still skips
+    # the model call and leaves the row count untouched
+    collection.embed("1", "hello world")
+    assert collection.db["embeddings"].count == 2
+
+
 def test_embed_metadata(collection):
     collection.embed("3", "hello yet again", metadata={"foo": "bar"}, store=True)
     assert collection.db["embeddings"].count == 3
@@ -166,6 +182,34 @@ def test_collection_embed_multi_key(embed_key_demo, request):
     collection.embed_multi([("1", "hello world"), ("2", "goodbye world")], key="sekrit")
     assert embed_key_demo.keys == ["sekrit"]
     assert embed_key_demo.key is None
+
+
+def test_reopened_collection_uses_persisted_model(db_factory, tmp_path, embed_demo):
+    path = str(tmp_path / "embeddings.db")
+    original = llm.Collection("test", db_factory(path), model=embed_demo)
+    original.embed("1", "hello world")
+
+    reopened = llm.Collection(
+        "test",
+        db_factory(path),
+        model=TypedAttachmentEmbeddingModel(),
+        create=False,
+    )
+    reopened.embed("2", "second value")
+
+    dimensions = {
+        row["id"]: len(llm.decode(row["embedding"]))
+        for row in reopened.db["embeddings"].rows
+    }
+    assert dimensions == {"1": 16, "2": 16}
+    assert reopened.model().model_id == reopened.model_id == "embed-demo"
+    assert reopened.db["collections"].get(reopened.id)["model"] == "embed-demo"
+
+    configured_model = type(embed_demo)()
+    configured = llm.Collection(
+        "test", db_factory(path), model=configured_model, create=False
+    )
+    assert configured.model() is configured_model
 
 
 def test_collection(collection):
@@ -259,6 +303,51 @@ def test_embed_multi(db_factory, with_metadata, batch_size, expected_batches):
     assert all(row["content_hash"] is not None for row in rows)
     # Check batch count
     assert collection.model().batch_count == expected_batches
+
+
+@pytest.mark.parametrize("with_metadata", (False, True))
+@pytest.mark.parametrize("binary", (False, True))
+@pytest.mark.parametrize("batch_size", (1, 100))
+def test_embed_multi_updates_swapped_content(
+    db_factory, with_metadata, binary, batch_size
+):
+    collection = llm.Collection("test", db_factory(memory=True), model_id="embed-demo")
+    hello = b"hello world" if binary else "hello world"
+    goodbye = b"goodbye world" if binary else "goodbye world"
+    unchanged = b"unchanged" if binary else "unchanged"
+    collection.embed_multi([("1", hello), ("2", goodbye), ("3", unchanged)], store=True)
+    model = collection.model()
+    model.embedded_content.clear()
+    entries = [("1", goodbye), ("2", hello), ("3", unchanged), ("4", hello)]
+    if with_metadata:
+        collection.embed_multi_with_metadata(
+            [(id, value, {"id": id}) for id, value in entries],
+            store=True,
+            batch_size=batch_size,
+        )
+    else:
+        collection.embed_multi(entries, store=True, batch_size=batch_size)
+
+    results = {entry.id: entry for entry in collection.similar(goodbye)}
+    assert collection.count() == 4
+    assert results["1"].score == pytest.approx(1.0)
+    assert results["2"].score < results["1"].score
+    assert results["4"].score == pytest.approx(results["2"].score)
+    if not binary:
+        assert {id: entry.content for id, entry in results.items()} == {
+            "1": "goodbye world",
+            "2": "hello world",
+            "3": "unchanged",
+            "4": "hello world",
+        }
+    if with_metadata:
+        assert results["1"].metadata == {"id": "1"}
+        assert results["2"].metadata == {"id": "2"}
+        assert results["3"].metadata is None
+        assert results["4"].metadata == {"id": "4"}
+    # The unchanged ID is skipped, while a new ID with existing content is stored.
+    # similar() itself embeds the query once at the end.
+    assert model.embedded_content == [goodbye, hello, hello, goodbye]
 
 
 def test_collection_typed_attachments(db_factory):
@@ -379,3 +468,53 @@ def test_binary_only_and_text_only_embedding_models():
         list(text_only.embed_multi([b"hello world"]))
 
     list(text_only.embed_multi(["hello world"]))
+
+
+class MismatchedEmbeddingModel(llm.EmbeddingModel):
+    model_id = "mismatched-demo"
+
+    def __init__(self, returned):
+        self.returned = returned
+
+    def embed_batch(self, items, *, key=None):
+        for i in range(self.returned):
+            yield [float(i)]
+
+
+class FlakyEmbeddingModel(llm.EmbeddingModel):
+    model_id = "flaky-demo"
+
+    def __init__(self):
+        self.batches = 0
+
+    def embed_batch(self, items, *, key=None):
+        items = list(items)
+        self.batches += 1
+        count = len(items) if self.batches == 1 else 1
+        for i in range(count):
+            yield [float(i)]
+
+
+@pytest.mark.parametrize("returned", (1, 3))
+def test_embed_multi_with_metadata_rejects_embedding_count_mismatch(
+    db_factory, returned
+):
+    db = db_factory(memory=True)
+    collection = llm.Collection(
+        "test", db, model=MismatchedEmbeddingModel(returned=returned)
+    )
+    entries = [("1", "hello", None), ("2", "world", None)]
+    with pytest.raises(ValueError, match=f"^Expected 2 embeddings, got {returned}$"):
+        collection.embed_multi_with_metadata(entries)
+    # Nothing from the mismatched batch was written
+    assert collection.count() == 0
+
+
+def test_embed_multi_with_metadata_keeps_completed_batches_on_mismatch(db_factory):
+    db = db_factory(memory=True)
+    collection = llm.Collection("test", db, model=FlakyEmbeddingModel())
+    entries = [(str(i), f"hello {i}", None) for i in range(4)]
+    with pytest.raises(ValueError, match="^Expected 2 embeddings, got 1$"):
+        collection.embed_multi_with_metadata(entries, batch_size=2)
+    # First batch committed, mismatched second batch did not
+    assert collection.count() == 2
