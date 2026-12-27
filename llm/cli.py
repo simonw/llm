@@ -4348,23 +4348,22 @@ def set_model_option(model_id: str, key: str, value: Any) -> None:
         value: The option value
     """
     path = user_dir() / "model_options.json"
-    if path.exists():
-        try:
-            options = json.loads(path.read_text())
-        except json.JSONDecodeError as ex:
-            raise click.ClickException(f"Invalid JSON in {path}: {ex}") from ex
-    else:
+    try:
+        options = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         options = {}
+    except UnicodeDecodeError as ex:
+        raise click.ClickException(f"Expected UTF-8 in {path}: {ex}") from ex
+    except json.JSONDecodeError as ex:
+        raise click.ClickException(f"Invalid JSON in {path}: {ex}") from ex
 
-    # Ensure the model has an entry
-    if model_id not in options:
-        options[model_id] = {}
+    if not isinstance(options, dict) or not isinstance(options.get(model_id, {}), dict):
+        raise click.ClickException(
+            f"Expected a JSON object mapping model IDs to options in {path}"
+        )
 
-    # Set the option
-    options[model_id][key] = value
-
-    # Save the options
-    path.write_text(json.dumps(options, indent=2))
+    options.setdefault(model_id, {})[key] = value
+    path.write_text(json.dumps(options, indent=2), encoding="utf-8")
 
 
 def clear_model_option(model_id: str, key: str) -> None:

@@ -87,19 +87,44 @@ def test_nested_model_option_validation_error(user_path, command):
     assert not (user_path / "templates" / "invalid-options.yaml").exists()
 
 
-def test_set_model_option_preserves_invalid_json(user_path):
+@pytest.mark.parametrize(
+    "original, message",
+    [
+        (b'{"other-model": {"temperature": 0.7},}', "Invalid JSON"),
+        (b'{"other-model": {"note": "\xff"}}', "UTF-8"),
+        (b"[]", "JSON object"),
+        (b'{"gpt-4o-mini": null}', "JSON object"),
+    ],
+)
+def test_set_model_option_preserves_invalid_file(user_path, original, message):
     path = user_path / "model_options.json"
-    original = b'{"other-model": {"temperature": 0.7},}'
     path.write_binary(original)
 
     result = CliRunner().invoke(
-        cli, ["models", "options", "set", "gpt-4o-mini", "temperature", "0.5"]
+        cli,
+        ["models", "options", "set", "gpt-4o-mini", "temperature", "0.5"],
+        catch_exceptions=False,
     )
 
     assert path.read_binary() == original
     assert result.exit_code == 1
     assert "model_options.json" in result.output
-    assert "Invalid JSON" in result.output
+    assert message in result.output
+
+
+def test_set_model_option_preserves_utf8(user_path):
+    path = user_path / "model_options.json"
+    path.write_text('{"other-model": {"note": "café"}}', "utf-8")
+
+    result = CliRunner().invoke(
+        cli, ["models", "options", "set", "gpt-4o-mini", "temperature", "0.5"]
+    )
+
+    assert result.exit_code == 0
+    assert json.loads(path.read_binary()) == {
+        "other-model": {"note": "café"},
+        "gpt-4o-mini": {"temperature": "0.5"},
+    }
 
 
 def test_model_options_list_and_show(user_path):
