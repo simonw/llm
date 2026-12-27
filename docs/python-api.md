@@ -593,6 +593,16 @@ Here's an abbreviated example of that output from GPT-6 Luna:
 
 ### Token usage
 
+To {ref}`count input tokens <usage-count-tokens>` before generating a response, use `model.count_tokens()` with the same arguments as `model.prompt()`:
+
+```python
+model = llm.get_model("gpt-5.6-luna")
+if model.supports_count_tokens:
+    print(model.count_tokens("Name a city", system="Answer in French"))
+```
+
+For an async model use `await model.count_tokens(...)`.
+
 Many models can return a count of the number of tokens used while executing the prompt.
 
 The `response.usage()` method provides an abstraction over this:

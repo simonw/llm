@@ -119,6 +119,7 @@ def test_template_nested_validation_error(
         (["--system", "system"], {"system": "system"}, None),
         (["-t", "template"], None, "--save cannot be used with --template"),
         (["--continue"], None, "--save cannot be used with --continue"),
+        (["--count-tokens"], None, "--save cannot be used with --count-tokens"),
         (["--cid", "123"], None, "--save cannot be used with --cid"),
         (["--conversation", "123"], None, "--save cannot be used with --cid"),
         (

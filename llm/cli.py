@@ -697,6 +697,11 @@ def cli():
 @click.option("--save", help="Save prompt with this template name")
 @click.option("async_", "--async", is_flag=True, help="Run prompt asynchronously")
 @click.option("-u", "--usage", is_flag=True, help="Show token usage")
+@click.option(
+    "--count-tokens",
+    is_flag=True,
+    help="Count input tokens without generating a response",
+)
 @click.option("-x", "--extract", is_flag=True, help="Extract first fenced code block")
 @click.option(
     "extract_last",
@@ -742,6 +747,7 @@ def prompt(
     save,
     async_,
     usage,
+    count_tokens,
     extract,
     extract_last,
     json_output,
@@ -872,6 +878,7 @@ def prompt(
             ("--template", template),
             ("--continue", _continue),
             ("--cid", conversation_id),
+            ("--count-tokens", count_tokens),
         ):
             if var:
                 disallowed_options.append(option)
@@ -1024,6 +1031,11 @@ def prompt(
         click.echo(render_model_with_options(model_id, async_=async_))
         return
 
+    if count_tokens and not model.supports_count_tokens:
+        raise click.ClickException(
+            f"Model {model.model_id} does not support token counting"
+        )
+
     if conversation is None:
         # Always work through a conversation, even for a one-off prompt.
         # The legacy logger invents one anyway and throws the id away;
@@ -1093,7 +1105,12 @@ def prompt(
     tool_kwargs = _tool_chain_kwargs(
         tools, python_tools, tools_debug, tools_approve, chain_limit, model=model
     )
-    if tool_kwargs:
+    if count_tokens:
+        # Only the first request is counted. Include the tool definitions
+        # without constructing a chain or installing tool callbacks.
+        kwargs["tools"] = tool_kwargs.get("tools")
+        kwargs["options"] = validated_options
+    elif tool_kwargs:
         prompt_method = conversation.chain
         kwargs["options"] = validated_options
         kwargs.update(tool_kwargs)
@@ -1126,6 +1143,12 @@ def prompt(
             system_fragments=resolved_system_fragments,
             **kwargs,
         )
+        if count_tokens:
+            # prompt() is lazy. Count the prepared input, including history,
+            # before registering logging callbacks or iterating the response.
+            count = model.count_prompt_tokens(response.prompt, key=model.get_key(key))
+            click.echo(asyncio.run(count) if async_ else count)
+            return
         if log_db is not None:
             if isinstance(response, _BaseChainResponse):
                 response.on_response(log_response)
@@ -2542,6 +2565,7 @@ def models_list(options, async_, schemas, tools, json_, query, model_ids):
                 "supports_schema": model.supports_schema,
                 "supports_tools": model.supports_tools,
                 "supports_conversation": model.supports_conversation,
+                "supports_count_tokens": model.supports_count_tokens,
                 "supports_async": model_with_aliases.async_model is not None,
                 "attachment_types": sorted(model.attachment_types),
                 "server_side_tools": [

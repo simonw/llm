@@ -135,6 +135,14 @@ LLM raises `llm.ConversationNotSupported`, a subclass of `ValueError`, before ca
 
 On the command line, attempts to continue an existing conversation using `llm -c` or `llm --cid ID` report an error. `llm chat` rejects these models before starting an interactive session.
 
+(advanced-model-plugins-count-tokens)=
+
+## Counting input tokens
+
+To support {ref}`--count-tokens <usage-count-tokens>` and `model.count_tokens()`, set `supports_count_tokens = True` and implement `count_prompt_tokens(self, prompt, *, key=None)`. Use `async def` for an async model.
+
+The method receives a prepared `llm.Prompt` and the resolved key for models that use one. Use the same input as `execute()`, including the history in `prompt.messages`, attachments, tool definitions and schema. Return the input token count as an integer without generating a response.
+
 (advanced-model-plugins-schemas)=
 
 ## Supporting schemas

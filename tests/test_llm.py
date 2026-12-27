@@ -587,6 +587,8 @@ def test_llm_models_json_includes_server_side_tools():
     assert models["gpt-4o-mini"]["server_side_tools"] == []
     assert models["gpt-5.6-luna"]["supports_schema"] is True
     assert models["gpt-5.6-luna"]["supports_tools"] is True
+    assert models["gpt-5.6-luna"]["supports_count_tokens"] is True
+    assert models["gpt-4o-mini"]["supports_count_tokens"] is False
     assert models["gpt-5.6-luna"]["can_stream"] is True
     assert models["gpt-5.6-luna"]["supports_async"] is True
     assert "application/pdf" in models["gpt-5.6-luna"]["attachment_types"]
