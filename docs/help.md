@@ -174,6 +174,8 @@ Options:
   --save TEXT                     Save prompt with this template name
   --async                         Run prompt asynchronously
   -u, --usage                     Show token usage
+  --count-tokens                  Count input tokens without generating a
+                                  response
   -x, --extract                   Extract first fenced code block
   --xl, --extract-last            Extract last fenced code block
   --json                          Output the response as JSON, same format as

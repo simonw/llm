@@ -2159,6 +2159,8 @@ class CodeInterpreter(llm.ServerSideTool):
 class _SharedResponses(_Shared):
     """Mixin that translates llm.Prompt into Responses API parameters."""
 
+    supports_count_tokens = True
+
     @property
     def supported_server_side_tools(self):
         return (WebSearch, CodeInterpreter, llm.ServerSideTool)
@@ -2465,6 +2467,44 @@ class _SharedResponses(_Shared):
         for tool in server_side_tools:
             tool.prepare_request(self, kwargs)
         return kwargs
+
+    def _prepare_responses_request(self, prompt, stream):
+        if prompt.system and not self.allows_system_prompt:
+            raise NotImplementedError("Model does not support system prompts")
+
+        image_detail = getattr(prompt.options, "image_detail", None)
+        if image_detail is not None:
+            image_detail = image_detail.value
+        input_items, instructions = self._build_responses_input(
+            prompt, image_detail=image_detail
+        )
+        kwargs = self._finalize_responses_kwargs(prompt, stream, instructions)
+        return input_items, instructions, kwargs
+
+    def _token_count_kwargs(self, prompt):
+        if getattr(prompt.options, "chat_completions", None):
+            raise NotImplementedError(
+                "Token counting is not available with chat_completions"
+            )
+        input_items, _, kwargs = self._prepare_responses_request(prompt, stream=False)
+        # The input_tokens endpoint only accepts a subset of create() options.
+        allowed = (
+            "conversation",
+            "instructions",
+            "parallel_tool_calls",
+            "personality",
+            "previous_response_id",
+            "reasoning",
+            "text",
+            "tool_choice",
+            "tools",
+            "truncation",
+        )
+        return {
+            "model": self.model_name or self.model_id,
+            "input": input_items,
+            **{k: v for k, v in kwargs.items() if k in allowed},
+        }
 
     def _set_usage_responses(self, response, usage):
         if not usage:
@@ -2813,6 +2853,12 @@ class Responses(_SharedResponses, KeyModel):
             service_tier=service_tier,
         )
 
+    def count_prompt_tokens(self, prompt: Prompt, *, key: str | None = None) -> int:
+        kwargs = self._token_count_kwargs(prompt)
+        client = self.get_client(key)
+        result = client.responses.input_tokens.count(**kwargs)
+        return result.input_tokens
+
     def execute(
         self,
         prompt: Prompt,
@@ -2831,16 +2877,9 @@ class Responses(_SharedResponses, KeyModel):
             yield from chat.execute(prompt, stream, response, conversation, key)
             return
 
-        if prompt.system and not self.allows_system_prompt:
-            raise NotImplementedError("Model does not support system prompts")
-
-        image_detail = getattr(prompt.options, "image_detail", None)
-        if image_detail is not None:
-            image_detail = image_detail.value
-        input_items, instructions = self._build_responses_input(
-            prompt, image_detail=image_detail
+        input_items, instructions, kwargs = self._prepare_responses_request(
+            prompt, stream
         )
-        kwargs = self._finalize_responses_kwargs(prompt, stream, instructions)
 
         client = self.get_client(key)
         usage = None
@@ -3061,6 +3100,14 @@ class AsyncResponses(_SharedResponses, AsyncKeyModel):
             service_tier=service_tier,
         )
 
+    async def count_prompt_tokens(
+        self, prompt: Prompt, *, key: str | None = None
+    ) -> int:
+        kwargs = self._token_count_kwargs(prompt)
+        client = self.get_client(key, async_=True)
+        result = await client.responses.input_tokens.count(**kwargs)
+        return result.input_tokens
+
     async def execute(
         self,
         prompt: Prompt,
@@ -3082,16 +3129,9 @@ class AsyncResponses(_SharedResponses, AsyncKeyModel):
                 yield event
             return
 
-        if prompt.system and not self.allows_system_prompt:
-            raise NotImplementedError("Model does not support system prompts")
-
-        image_detail = getattr(prompt.options, "image_detail", None)
-        if image_detail is not None:
-            image_detail = image_detail.value
-        input_items, instructions = self._build_responses_input(
-            prompt, image_detail=image_detail
+        input_items, instructions, kwargs = self._prepare_responses_request(
+            prompt, stream
         )
-        kwargs = self._finalize_responses_kwargs(prompt, stream, instructions)
 
         client = self.get_client(key, async_=True)
         usage = None

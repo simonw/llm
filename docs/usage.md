@@ -49,6 +49,19 @@ Will run a prompt of:
 ```
 For models that support them, {ref}`system prompts <usage-system-prompts>` are a better tool for this kind of prompting.
 
+(usage-count-tokens)=
+### Counting input tokens
+
+Use `--count-tokens` to find out how many input tokens a prompt would use before asking for a response:
+
+```bash
+llm -m gpt-5.6-luna --count-tokens -s 'Be brief' -a photo.jpg 'Describe this photo'
+```
+
+This prints a single integer. It includes the conversation history if you use `-c` or `--cid`. LLM does not generate an answer, run tools or log a new turn.
+
+The built-in OpenAI Responses models send the input to a separate token counting endpoint. Other models can {ref}`add support in a plugin <advanced-model-plugins-count-tokens>`. Models without support return an error.
+
 (usage-model-options)=
 ### Model options
 

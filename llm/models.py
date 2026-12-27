@@ -3351,6 +3351,7 @@ class _BaseModel(ABC, _get_key_mixin):
     supports_schema = False
     supports_tools = False
     supports_conversation = True
+    supports_count_tokens = False
 
     @property
     def supported_server_side_tools(self) -> tuple[type[ServerSideTool], ...]:
@@ -3399,6 +3400,21 @@ class _Model(_BaseModel):
             after_call=after_call,
             chain_limit=chain_limit,
         )
+
+    def count_tokens(self, prompt: str | None = None, **kwargs) -> int:
+        """Count input tokens using the same arguments as prompt(), without generating."""
+        if not self.supports_count_tokens:
+            raise NotImplementedError(
+                f"Model {self.model_id} does not support token counting"
+            )
+        response = self.prompt(prompt, **kwargs)
+        return self.count_prompt_tokens(
+            response.prompt, key=self.get_key(kwargs.get("key"))
+        )
+
+    def count_prompt_tokens(self, prompt: Prompt, *, key: str | None = None) -> int:
+        """Implement this and set supports_count_tokens to count a prepared prompt."""
+        raise NotImplementedError
 
     def prompt(
         self,
@@ -3529,6 +3545,23 @@ class _AsyncModel(_BaseModel):
             after_call=after_call,
             chain_limit=chain_limit,
         )
+
+    async def count_tokens(self, prompt: str | None = None, **kwargs) -> int:
+        """Count input tokens using the same arguments as prompt(), without generating."""
+        if not self.supports_count_tokens:
+            raise NotImplementedError(
+                f"Model {self.model_id} does not support token counting"
+            )
+        response = self.prompt(prompt, **kwargs)
+        return await self.count_prompt_tokens(
+            response.prompt, key=self.get_key(kwargs.get("key"))
+        )
+
+    async def count_prompt_tokens(
+        self, prompt: Prompt, *, key: str | None = None
+    ) -> int:
+        """Implement this and set supports_count_tokens to count a prepared prompt."""
+        raise NotImplementedError
 
     def prompt(
         self,
