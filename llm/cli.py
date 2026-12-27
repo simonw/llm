@@ -3736,43 +3736,38 @@ def embed_multi(
     elif files:
         encodings = encodings or ("utf-8", "latin-1")
 
-        def count_files():
-            i = 0
+        def matching_files():
             for directory, pattern in files:
-                for path in pathlib.Path(directory).glob(pattern):
-                    i += 1
-            return i
+                root = pathlib.Path(directory)
+                if not root.is_dir():
+                    raise click.UsageError(f"Invalid directory: {directory}")
+                for path in root.glob(pattern):
+                    if path.is_file():
+                        yield root, path
 
         def iterate_files():
-            for directory, pattern in files:
-                p = pathlib.Path(directory)
-                if not p.exists() or not p.is_dir():
-                    # fixes issue/274 - raise error if directory does not exist
-                    raise click.UsageError(f"Invalid directory: {directory}")
-                for path in pathlib.Path(directory).glob(pattern):
-                    if path.is_dir():
-                        continue  # fixed issue/280 - skip directories
-                    relative = path.relative_to(directory)
-                    content = None
-                    if binary:
-                        content = path.read_bytes()
-                    else:
-                        for encoding in encodings:
-                            try:
-                                content = path.read_text(encoding=encoding)
-                                break
-                            except UnicodeDecodeError:
-                                continue
-                    if content is None:
-                        # Log to stderr
-                        click.echo(
-                            f"Could not decode text in file {path}",
-                            err=True,
-                        )
-                    else:
-                        yield {"id": str(relative), "content": content}
+            for root, path in matching_files():
+                relative = path.relative_to(root)
+                content = None
+                if binary:
+                    content = path.read_bytes()
+                else:
+                    for encoding in encodings:
+                        try:
+                            content = path.read_text(encoding=encoding)
+                            break
+                        except UnicodeDecodeError:
+                            continue
+                if content is None:
+                    # Log to stderr
+                    click.echo(
+                        f"Could not decode text in file {path}",
+                        err=True,
+                    )
+                else:
+                    yield {"id": str(relative), "content": content}
 
-        expected_length = count_files()
+        expected_length = sum(1 for _ in matching_files())
         rows = iterate_files()
     elif sql:
         rows = db.query(sql)
