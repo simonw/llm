@@ -136,17 +136,34 @@ def get_models_with_aliases() -> list["ModelWithAliases"]:
     return model_aliases
 
 
+def _unique_name(name, registered):
+    candidate = name
+    suffix = 0
+    while candidate in registered:
+        suffix += 1
+        candidate = f"{name}_{suffix}"
+    return candidate
+
+
+def get_plugin_templates() -> dict[str, Template]:
+    """Get named prompt templates registered by plugins."""
+    load_plugins()
+    templates: dict[str, Template] = {}
+    for group in pm.hook.register_templates():
+        for template in group:
+            name = _unique_name(template.name, templates)
+            if name != template.name:
+                template = template.model_copy(update={"name": name})
+            templates[name] = template
+    return templates
+
+
 def _get_loaders(hook_method) -> dict[str, Callable]:
     load_plugins()
-    loaders = {}
+    loaders: dict[str, Callable] = {}
 
     def register(prefix, loader):
-        suffix = 0
-        prefix_to_try = prefix
-        while prefix_to_try in loaders:
-            suffix += 1
-            prefix_to_try = f"{prefix}_{suffix}"
-        loaders[prefix_to_try] = loader
+        loaders[_unique_name(prefix, loaders)] = loader
 
     hook_method(register=register)
     return loaders

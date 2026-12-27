@@ -180,6 +180,33 @@ Barrett
 Is there anything else you would like to do?
 ```
 
+(plugin-hooks-register-templates)=
+## register_templates()
+
+Use this hook to ship named {ref}`prompt templates <prompt-templates>` with a plugin. Return a list of `llm.Template` objects.
+
+```python
+import llm
+
+@llm.hookimpl
+def register_templates():
+    return [
+        llm.Template(name="brief", system="Use at most three sentences."),
+        llm.Template(name="translate", prompt="Translate to $language: $input"),
+    ]
+```
+
+Both templates appear in `llm templates`. You can inspect one with `llm templates show` or run it with `-t`.
+
+```bash
+llm templates show brief
+llm -t translate -p language French 'Good morning'
+```
+
+Use plain names such as `brief`. Names like `docs:brief` are handled by {ref}`template loaders <plugin-hooks-register-template-loaders>`.
+
+If two plugins register the same name, the second template gets a suffix such as `_1`. A local YAML template takes precedence over a plugin template with the same name.
+
 (plugin-hooks-register-template-loaders)=
 ## register_template_loaders(register)
 
