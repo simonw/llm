@@ -4305,15 +4305,12 @@ def get_all_model_options() -> dict:
     Get all default options for all models
     """
     path = user_dir() / "model_options.json"
-    if not path.exists():
-        return {}
-
     try:
-        options = json.loads(path.read_text())
-    except json.JSONDecodeError:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
         return {}
-
-    return options
+    except UnicodeDecodeError as ex:
+        raise click.ClickException(f"Expected UTF-8 in {path}: {ex}") from ex
 
 
 def get_model_options(model_id: str) -> dict:
@@ -4326,16 +4323,7 @@ def get_model_options(model_id: str) -> dict:
     Returns:
         A dictionary of model options
     """
-    path = user_dir() / "model_options.json"
-    if not path.exists():
-        return {}
-
-    try:
-        options = json.loads(path.read_text())
-    except json.JSONDecodeError:
-        return {}
-
-    return options.get(model_id, {})
+    return get_all_model_options().get(model_id, {})
 
 
 def set_model_option(model_id: str, key: str, value: Any) -> None:
@@ -4348,23 +4336,22 @@ def set_model_option(model_id: str, key: str, value: Any) -> None:
         value: The option value
     """
     path = user_dir() / "model_options.json"
-    if path.exists():
-        try:
-            options = json.loads(path.read_text())
-        except json.JSONDecodeError:
-            options = {}
-    else:
+    try:
+        options = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         options = {}
+    except UnicodeDecodeError as ex:
+        raise click.ClickException(f"Expected UTF-8 in {path}: {ex}") from ex
+    except json.JSONDecodeError as ex:
+        raise click.ClickException(f"Invalid JSON in {path}: {ex}") from ex
 
-    # Ensure the model has an entry
-    if model_id not in options:
-        options[model_id] = {}
+    if not isinstance(options, dict) or not isinstance(options.get(model_id, {}), dict):
+        raise click.ClickException(
+            f"Expected a JSON object mapping model IDs to options in {path}"
+        )
 
-    # Set the option
-    options[model_id][key] = value
-
-    # Save the options
-    path.write_text(json.dumps(options, indent=2))
+    options.setdefault(model_id, {})[key] = value
+    path.write_text(json.dumps(options, indent=2), encoding="utf-8")
 
 
 def clear_model_option(model_id: str, key: str) -> None:
@@ -4376,14 +4363,7 @@ def clear_model_option(model_id: str, key: str) -> None:
         key: Key to clear
     """
     path = user_dir() / "model_options.json"
-    if not path.exists():
-        return
-
-    try:
-        options = json.loads(path.read_text())
-    except json.JSONDecodeError:
-        return
-
+    options = get_all_model_options()
     if model_id not in options:
         return
 
@@ -4392,7 +4372,7 @@ def clear_model_option(model_id: str, key: str) -> None:
         if not options[model_id]:
             del options[model_id]
 
-    path.write_text(json.dumps(options, indent=2))
+    path.write_text(json.dumps(options, indent=2), encoding="utf-8")
 
 
 class LoadTemplateError(ValueError):

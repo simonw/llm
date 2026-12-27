@@ -87,6 +87,57 @@ def test_nested_model_option_validation_error(user_path, command):
     assert not (user_path / "templates" / "invalid-options.yaml").exists()
 
 
+@pytest.mark.parametrize(
+    "action, original, message",
+    [
+        ("set", b'{"other-model": {"temperature": 0.7},}', "Invalid JSON"),
+        ("set", b'{"other-model": {"note": "\xff"}}', "UTF-8"),
+        ("clear", b'{"gpt-4o-mini": {"temperature": "\xff"}}', "UTF-8"),
+        ("set", b"[]", "JSON object"),
+        ("set", b'{"gpt-4o-mini": null}', "JSON object"),
+    ],
+)
+def test_model_options_preserve_invalid_file(user_path, action, original, message):
+    path = user_path / "model_options.json"
+    path.write_binary(original)
+    args = ["models", "options", action, "gpt-4o-mini", "temperature"]
+    if action == "set":
+        args.append("0.5")
+
+    result = CliRunner().invoke(cli, args, catch_exceptions=False)
+
+    assert path.read_binary() == original
+    assert result.exit_code == 1
+    assert "model_options.json" in result.output
+    assert message in result.output
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["list"],
+        ["show", "other-model"],
+        ["set", "gpt-4o-mini", "temperature", "0.5"],
+        ["clear", "gpt-4o-mini", "top_p"],
+    ],
+)
+def test_model_options_preserve_utf8(user_path, args):
+    path = user_path / "model_options.json"
+    expected = {"other-model": {"note": "café"}, "gpt-4o-mini": {"top_p": 0.9}}
+    path.write_text(json.dumps(expected, ensure_ascii=False), "utf-8")
+
+    result = CliRunner().invoke(cli, ["models", "options", *args])
+
+    assert result.exit_code == 0
+    if args[0] == "set":
+        expected["gpt-4o-mini"]["temperature"] = "0.5"
+    elif args[0] == "clear":
+        del expected["gpt-4o-mini"]
+    else:
+        assert "note: café" in result.output
+    assert json.loads(path.read_binary()) == expected
+
+
 def test_model_options_list_and_show(user_path):
     (user_path / "model_options.json").write_text(
         json.dumps(
