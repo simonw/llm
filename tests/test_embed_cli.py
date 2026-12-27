@@ -877,6 +877,42 @@ def test_embed_multi_files(db_factory, multi_files, scenario, prepend):
         ]
 
 
+def test_embed_multi_files_skips_dangling_symlinks(db_factory, tmp_path):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "direct.txt").write_text("direct content", encoding="utf-8")
+    target = tmp_path / "target.txt"
+    target.write_text("linked content", encoding="utf-8")
+    try:
+        (docs / "linked.txt").symlink_to(target)
+        (docs / "stale.txt").symlink_to(tmp_path / "missing.txt")
+    except (NotImplementedError, OSError):
+        pytest.skip("Cannot create symbolic links")
+    db_path = str(tmp_path / "embeddings.db")
+    result = CliRunner().invoke(
+        cli,
+        [
+            "embed-multi",
+            "docs",
+            "-m",
+            "embed-demo",
+            "-d",
+            db_path,
+            "--store",
+            "--files",
+            str(docs),
+            "**/*.txt",
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    db = db_factory(db_path)
+    assert list(db.query("select id, content from embeddings order by id")) == [
+        {"id": "direct.txt", "content": "direct content"},
+        {"id": "linked.txt", "content": "linked content"},
+    ]
+
+
 @pytest.mark.parametrize(
     "args,expected_error",
     ((["not-a-dir", "*.txt"], "Invalid directory: not-a-dir"),),
