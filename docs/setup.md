@@ -33,6 +33,7 @@ For Bash or Zsh, source the corresponding file from your shell configuration.
 For Fish, save the script as `~/.config/fish/completions/llm.fish`.
 Regenerate the script after upgrading LLM or Click.
 
+(upgrading-to-the-latest-version)=
 ## Upgrading to the latest version
 
 If you installed using `pip`:
@@ -50,6 +51,15 @@ uv tool upgrade llm
 For Homebrew:
 ```bash
 brew upgrade llm
+```
+```{warning}
+Upgrading with `uv tool upgrade llm`, `pipx upgrade llm` or `brew upgrade llm` replaces the virtual environment that LLM runs in. Any plugins you installed using `llm install` will be lost, and you will need to install them again after the upgrade.
+
+To upgrade LLM while keeping your installed plugins, use `llm install` to upgrade LLM inside that same environment:
+```bash
+llm install -U llm
+```
+You can run `llm plugins` before and after the upgrade to check which plugins are installed.
 ```
 If the latest version is not yet available on Homebrew you can upgrade like this instead:
 ```bash

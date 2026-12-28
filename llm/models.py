@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextvars
 import dataclasses
 import datetime
 import functools
@@ -15,6 +16,7 @@ from collections.abc import (
     Iterable,
     Iterator,
 )
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -51,6 +53,12 @@ from .utils import (
 )
 
 CONVERSATION_NAME_LENGTH = 32
+
+_sync_tool_executor = ThreadPoolExecutor()
+
+
+def _run_async_tool(coro):
+    return asyncio.run(coro)
 
 
 @dataclass
@@ -291,8 +299,20 @@ def _implementation_arguments(tool: "Tool", tool_call: "ToolCall") -> dict:
 
     Implementations with an explicit ``llm_tool_call`` parameter receive
     the ToolCall object itself - a ``**kwargs`` catch-all does not count.
+
+    Arguments that were not valid JSON arrive as ``{"_raw": ...}``. Raise
+    instead of passing that on, so the tool does not run with its defaults
+    and the model gets an error result.
     """
     arguments = dict(tool_call.arguments)
+    if (
+        list(arguments) == ["_raw"]
+        and isinstance(arguments["_raw"], str)
+        and "_raw" not in tool.input_schema.get("properties", {})
+    ):
+        raise ValueError(
+            "Tool call arguments were not valid JSON: " + arguments["_raw"]
+        )
     if _accepts_llm_tool_call(tool.implementation):
         arguments["llm_tool_call"] = tool_call
     return arguments
@@ -326,6 +346,9 @@ class Toolbox:
             sig = inspect.signature(original_init)
             bound = sig.bind(self, *args, **kwargs)
             bound.apply_defaults()
+            self._extra_tools = []
+
+            original_init(self, *args, **kwargs)
 
             self._config = {
                 name: value
@@ -334,9 +357,6 @@ class Toolbox:
                 and sig.parameters[name].kind
                 not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
             }
-            self._extra_tools = []
-
-            original_init(self, *args, **kwargs)
 
         cls.__init__ = wrapped_init
 
@@ -543,15 +563,27 @@ class Prompt:
         was (or will be) sent for this turn — the full chain including
         any prior conversation history.
 
-        - If ``messages=`` was passed explicitly, it is authoritative:
-          returned verbatim. Other kwargs (``prompt=``, ``system=``,
-          ``attachments=``, ``tool_results=``) are ignored for the
-          messages list (they remain available via ``prompt.prompt``,
-          ``prompt.system``, etc., for adapters that still read them).
+        - If ``messages=`` was passed to this constructor, it is
+          returned verbatim. The other constructor arguments
+          (``prompt=``, ``system=``, ``attachments=``,
+          ``tool_results=``) are not added to it. They remain available
+          via ``prompt.prompt``, ``prompt.system``, etc., for adapters
+          that still read them.
         - Otherwise the list is synthesized from the legacy kwargs
           (system, tool_results, prompt, attachments), producing just
           the current turn — prior history is not folded in, because
           no conversation context is reachable here.
+
+        The first point describes this class only, not the public API.
+        ``model.prompt()``, ``conversation.prompt()``, ``chain()`` and
+        their async equivalents do not ignore those arguments when a
+        caller also passes ``messages=``. They append them to that list
+        as the new turn's input - see ``_append_turn_input()`` - and add
+        ``system=`` as its first message, then construct the ``Prompt``
+        with the result. So ``model.prompt("Hello", messages=history)``
+        sends ``history`` followed by a user message "Hello", and a
+        caller whose ``history`` already ends with that message sends
+        it twice.
 
         Conversation.prompt / AsyncConversation.prompt / reply() all
         pre-compute the full chain and pass it as ``messages=``, so
@@ -711,6 +743,20 @@ def _combine_system(system, system_fragments):
     return "\n\n".join(bits)
 
 
+def _with_system(messages, system, system_fragments) -> list[Any]:
+    """Copy of an explicit ``messages=`` list with ``system=`` as its first
+    message, so adapters that build requests from ``prompt.messages``
+    alone still see it. A list that already starts with a system message
+    is left as it is."""
+    from .parts import Message, TextPart
+
+    chain = list(messages)
+    system_text = _combine_system(system, system_fragments)
+    if system_text and not (chain and chain[0].role == "system"):
+        chain.insert(0, Message(role="system", parts=[TextPart(text=system_text)]))
+    return chain
+
+
 def _merge_options(options: dict | None, kwargs: dict) -> dict:
     if not options:
         return kwargs
@@ -778,13 +824,14 @@ class _BaseConversation:
 
         If ``explicit_messages`` is provided, the caller has opted out
         of history reconstruction: the list is the authoritative history,
-        and the new turn's input is appended to it.
+        and the new turn's input is appended to it. A ``system`` prompt is
+        added as its first message unless it already starts with one.
         """
         from .parts import Message, TextPart
 
         if explicit_messages is not None:
             return _append_turn_input(
-                list(explicit_messages),
+                _with_system(explicit_messages, system, system_fragments),
                 prompt,
                 fragments,
                 attachments,
@@ -1044,7 +1091,7 @@ class AsyncConversation(_BaseConversation):
                 attachments=attachments,
                 system=system,
                 schema=schema,
-                tools=tools,
+                tools=tools or self.tools,
                 tool_results=tool_results,
                 system_fragments=system_fragments,
                 messages=chain,
@@ -1782,6 +1829,11 @@ class Response(_BaseResponse):
     model: "Model"
     conversation: Optional["Conversation"] = None
 
+    def log_to_db(self, db):
+        "Execute this response if needed and record it in a log database."
+        self._force()
+        super().log_to_db(db)
+
     def reply(
         self,
         prompt: str | None = None,
@@ -1812,7 +1864,11 @@ class Response(_BaseResponse):
         if "tools" not in kwargs and self.prompt.tools:
             kwargs["tools"] = self.prompt.tools
         if tool_results is None and self._tool_calls:
-            tool_results = self.execute_tool_calls(tools=kwargs.get("tools"))
+            tool_results = self.execute_tool_calls(
+                before_call=cast(BeforeCallSync | None, self.before_call),
+                after_call=cast(AfterCallSync | None, self.after_call),
+                tools=kwargs.get("tools"),
+            )
         chain: list[Any] = list(self.prompt.messages) + list(self._messages_now())
         if tool_results:
             tool_attachments: list[Attachment] = []
@@ -1823,7 +1879,12 @@ class Response(_BaseResponse):
             chain.append(Message(role="user", parts=[TextPart(text=prompt)]))
         if messages:
             chain.extend(messages)
-        return self.model.prompt(messages=chain, options=options, **kwargs)
+        follow_up = self.model.prompt(messages=chain, options=options, **kwargs)
+        # Keep the originating response's tool lifecycle hooks available
+        # if this follow-up also requests local tool calls.
+        follow_up.before_call = self.before_call
+        follow_up.after_call = self.after_call
+        return follow_up
 
     def to_dict(self) -> ResponseDict:
         """Serialize this response for JSON persistence.
@@ -1902,6 +1963,13 @@ class Response(_BaseResponse):
         response has pending calls but no tool implementations).
         """
         tool_results = []
+        effective_before_call = self.before_call
+        effective_after_call = self.after_call
+        if before_call is not None:
+            effective_before_call = before_call
+        if after_call is not None:
+            effective_after_call = after_call
+
         effective_tools = _wrap_tools(tools) if tools is not None else self.prompt.tools
         tools_by_name = {
             tool.name: tool for tool in effective_tools if isinstance(tool, Tool)
@@ -1910,23 +1978,19 @@ class Response(_BaseResponse):
             tool_calls_list = self.tool_calls()
 
         # Run prepare() on all Toolbox instances that need it
-        instances_to_prepare: list[Toolbox] = []
         for tool_to_prep in tools_by_name.values():
             inst = _get_instance(tool_to_prep.implementation)
             if isinstance(inst, Toolbox) and not getattr(inst, "_prepared", False):
-                instances_to_prepare.append(inst)
-
-        for inst in instances_to_prepare:
-            inst.prepare()
-            inst._prepared = True
+                inst.prepare()
+                inst._prepared = True
 
         for tool_call in tool_calls_list:
             tool: Tool | None = tools_by_name.get(tool_call.name)
             # Tool could be None if the tool was not found in the prompt tools,
             # but we still call the before_call method:
-            if before_call:
+            if effective_before_call is not None:
                 try:
-                    cb_result = before_call(tool, tool_call)
+                    cb_result = effective_before_call(tool, tool_call)
                     if inspect.isawaitable(cb_result):
                         raise TypeError(
                             "Asynchronous 'before_call' callback provided to a synchronous tool execution context. "
@@ -1943,8 +2007,13 @@ class Response(_BaseResponse):
                     )
                     continue
 
-            if tool is None:
-                msg = f'tool "{tool_call.name}" does not exist'
+            if tool is None or not tool.implementation:
+                # Mirror the async executor: append an error ToolResult so
+                # the provider still receives a result for every tool
+                # call, including a call pending in a rehydrated response
+                # whose tools have no implementation.
+                reason = "does not exist" if tool is None else "has no implementation"
+                msg = f'tool "{tool_call.name}" {reason}'
                 tool_results.append(
                     ToolResult(
                         name=tool_call.name,
@@ -1955,20 +2024,27 @@ class Response(_BaseResponse):
                 )
                 continue
 
-            if not tool.implementation:
-                raise ValueError(
-                    f"No implementation available for tool: {tool_call.name}"
-                )
-
             attachments = []
             exception = None
 
             try:
                 implementation_arguments = _implementation_arguments(tool, tool_call)
                 if inspect.iscoroutinefunction(tool.implementation):
-                    result = asyncio.run(
-                        tool.implementation(**implementation_arguments)
-                    )
+                    coro = tool.implementation(**implementation_arguments)
+                    try:
+                        asyncio.get_running_loop()
+                    except RuntimeError:
+                        result = asyncio.run(coro)
+                    else:
+                        # A synchronous chain can be called from inside an existing
+                        # event loop (for example, in a notebook). Run the coroutine
+                        # in a worker thread so asyncio.run() gets its own loop.
+                        context = contextvars.copy_context()
+                        result = _sync_tool_executor.submit(
+                            context.run,
+                            _run_async_tool,
+                            coro,
+                        ).result()
                 else:
                     result = tool.implementation(**implementation_arguments)
 
@@ -1998,8 +2074,8 @@ class Response(_BaseResponse):
                 exception=exception,
             )
 
-            if after_call:
-                cb_result = after_call(tool, tool_call, tool_result_obj)
+            if effective_after_call is not None:
+                cb_result = effective_after_call(tool, tool_call, tool_result_obj)
                 if inspect.isawaitable(cb_result):
                     raise TypeError(
                         "Asynchronous 'after_call' callback provided to a synchronous tool execution context. "
@@ -2185,7 +2261,11 @@ class AsyncResponse(_BaseResponse):
         if "tools" not in kwargs and self.prompt.tools:
             kwargs["tools"] = self.prompt.tools
         if tool_results is None and self._tool_calls:
-            tool_results = await self.execute_tool_calls(tools=kwargs.get("tools"))
+            tool_results = await self.execute_tool_calls(
+                before_call=self.before_call,
+                after_call=self.after_call,
+                tools=kwargs.get("tools"),
+            )
         chain: list[Any] = list(self.prompt.messages) + list(self._messages_now())
         if tool_results:
             tool_attachments: list[Attachment] = []
@@ -2196,7 +2276,12 @@ class AsyncResponse(_BaseResponse):
             chain.append(Message(role="user", parts=[TextPart(text=prompt)]))
         if messages:
             chain.extend(messages)
-        return self.model.prompt(messages=chain, options=options, **kwargs)
+        follow_up = self.model.prompt(messages=chain, options=options, **kwargs)
+        # Keep the originating response's tool lifecycle hooks available
+        # if this follow-up also requests local tool calls.
+        follow_up.before_call = self.before_call
+        follow_up.after_call = self.after_call
+        return follow_up
 
     def to_dict(self) -> ResponseDict:
         """Async counterpart of Response.to_dict(). Requires awaiting."""
@@ -2261,6 +2346,13 @@ class AsyncResponse(_BaseResponse):
         list instead of ``self.prompt.tools`` (used when a rehydrated
         response has pending calls but no tool implementations).
         """
+        effective_before_call = self.before_call
+        effective_after_call = self.after_call
+        if before_call is not None:
+            effective_before_call = before_call
+        if after_call is not None:
+            effective_after_call = after_call
+
         if tool_calls_list is None:
             tool_calls_list = await self.tool_calls()
         effective_tools = _wrap_tools(tools) if tools is not None else self.prompt.tools
@@ -2269,17 +2361,13 @@ class AsyncResponse(_BaseResponse):
         }
 
         # Run async prepare_async() on all Toolbox instances that need it
-        instances_to_prepare: list[Toolbox] = []
         for tool_to_prep in tools_by_name.values():
             inst = _get_instance(tool_to_prep.implementation)
             if isinstance(inst, Toolbox) and not getattr(
                 inst, "_async_prepared", False
             ):
-                instances_to_prepare.append(inst)
-
-        for inst in instances_to_prepare:
-            await inst.prepare_async()
-            inst._async_prepared = True
+                await inst.prepare_async()
+                inst._async_prepared = True
 
         indexed_results: list[tuple[int, ToolResult]] = []
         async_tasks: list[asyncio.Task] = []
@@ -2300,9 +2388,9 @@ class AsyncResponse(_BaseResponse):
                 # the provider still receives a result for every tool
                 # call. before_call fires even though the tool is
                 # unavailable.
-                if before_call:
+                if effective_before_call is not None:
                     try:
-                        cb = before_call(tool, tc)
+                        cb = effective_before_call(tool, tc)
                         if inspect.isawaitable(cb):
                             await cb
                     except CancelToolCall as ex:
@@ -2340,9 +2428,9 @@ class AsyncResponse(_BaseResponse):
 
                 async def run_async(tc=tc, tool=tool, idx=idx):
                     # before_call inside the task
-                    if before_call:
+                    if effective_before_call is not None:
                         try:
-                            cb = before_call(tool, tc)
+                            cb = effective_before_call(tool, tc)
                             if inspect.isawaitable(cb):
                                 await cb
                         except CancelToolCall as ex:
@@ -2387,8 +2475,8 @@ class AsyncResponse(_BaseResponse):
                     )
 
                     # after_call inside the task
-                    if tool is not None and after_call:
-                        cb2 = after_call(tool, tc, tr)
+                    if tool is not None and effective_after_call is not None:
+                        cb2 = effective_after_call(tool, tc, tr)
                         if inspect.isawaitable(cb2):
                             await cb2
 
@@ -2399,9 +2487,9 @@ class AsyncResponse(_BaseResponse):
 
             else:
                 # Sync implementation: do hooks and call inline
-                if before_call:
+                if effective_before_call is not None:
                     try:
-                        cb = before_call(tool, tc)
+                        cb = effective_before_call(tool, tc)
                         if inspect.isawaitable(cb):
                             await cb
                     except CancelToolCall as ex:
@@ -2455,8 +2543,8 @@ class AsyncResponse(_BaseResponse):
                 )
 
                 try:
-                    if after_call:
-                        cb2 = after_call(tool, tc, tr)
+                    if effective_after_call is not None:
+                        cb2 = effective_after_call(tool, tc, tr)
                         if inspect.isawaitable(cb2):
                             await cb2
                 except Exception as ex:  # noqa: BLE001
@@ -2874,16 +2962,20 @@ class _BaseChainResponse:
         self.chain_limit = chain_limit
         self.before_call = before_call
         self.after_call = after_call
+        self._response_callbacks: list[Callable] = []
+
+    def on_response(self, callback):
+        """Register a callback for each subsequent completed response.
+
+        Called before the chain limit is checked or tools are executed.
+        Async chains also accept async callbacks and await them. Register
+        before consuming the chain; earlier responses are not replayed.
+        """
+        self._response_callbacks.append(callback)
 
     def log_to_db(self, db):
         for response in self._responses:
-            if isinstance(response, AsyncResponse):
-                sync_response = asyncio.run(response.to_sync_response())
-            elif isinstance(response, Response):
-                sync_response = response
-            else:
-                assert False, "Should have been a Response or AsyncResponse"
-            sync_response.log_to_db(db)
+            response.log_to_db(db)
 
     def _pending_tool_calls(self) -> list[ToolCall]:
         """Unresolved tool calls at the end of this chain's history.
@@ -2915,6 +3007,7 @@ class _BaseChainResponse:
             messages=next_chain,
             system=prompt._system,
             system_fragments=prompt.system_fragments,
+            schema=prompt.schema,
             options=prompt.options,
             attachments=attachments,
             hide_reasoning=prompt.hide_reasoning,
@@ -2962,9 +3055,15 @@ class ChainResponse(_BaseChainResponse):
         current_response: Response | None = initial_response
         while current_response:
             count += 1
+            for callback in self._response_callbacks:
+                current_response.on_done(callback)
             yield current_response
             self._responses.append(current_response)
-            if self.chain_limit and count >= self.chain_limit:
+            if (
+                self.chain_limit
+                and count >= self.chain_limit
+                and current_response.tool_calls()
+            ):
                 raise ValueError(f"Chain limit of {self.chain_limit} exceeded.")
 
             # This could raise llm.CancelToolCall:
@@ -2996,6 +3095,10 @@ class ChainResponse(_BaseChainResponse):
                         # of the chain loop.
                         system=self.prompt._system,
                         system_fragments=self.prompt.system_fragments,
+                        # The schema describes the final answer, which
+                        # arrives after the tool rounds - it has to
+                        # survive them too.
+                        schema=self.prompt.schema,
                         options=self.prompt.options,
                         attachments=attachments,
                         hide_reasoning=current_response.prompt.hide_reasoning,
@@ -3100,10 +3203,16 @@ class AsyncChainResponse(_BaseChainResponse):
         current_response: AsyncResponse | None = initial_response
         while current_response:
             count += 1
+            for callback in self._response_callbacks:
+                await current_response.on_done(callback)
             yield current_response
             self._responses.append(current_response)
 
-            if self.chain_limit and count >= self.chain_limit:
+            if (
+                self.chain_limit
+                and count >= self.chain_limit
+                and await current_response.tool_calls()
+            ):
                 raise ValueError(f"Chain limit of {self.chain_limit} exceeded.")
 
             # This could raise llm.CancelToolCall:
@@ -3129,6 +3238,7 @@ class AsyncChainResponse(_BaseChainResponse):
                     # reasoning as the sync path.
                     system=self.prompt._system,
                     system_fragments=self.prompt.system_fragments,
+                    schema=self.prompt.schema,
                     options=self.prompt.options,
                     attachments=attachments,
                     hide_reasoning=current_response.prompt.hide_reasoning,
@@ -3315,7 +3425,11 @@ class _Model(_BaseModel):
             # arguments are this turn's new input, folded in so that
             # response.prompt.messages stays exactly what the model sees.
             messages = _append_turn_input(
-                list(messages), prompt, fragments, attachments, tool_results
+                _with_system(messages, system, system_fragments),
+                prompt,
+                fragments,
+                attachments,
+                tool_results,
             )
         return Response(
             Prompt(
@@ -3440,7 +3554,11 @@ class _AsyncModel(_BaseModel):
             # Same fold as Model.prompt: messages= is the history, the
             # other prompt arguments are this turn's new input.
             messages = _append_turn_input(
-                list(messages), prompt, fragments, attachments, tool_results
+                _with_system(messages, system, system_fragments),
+                prompt,
+                fragments,
+                attachments,
+                tool_results,
             )
         return AsyncResponse(
             Prompt(
@@ -3534,9 +3652,24 @@ class EmbeddingModel(ABC, _get_key_mixin):
     key_env_var: str | None = None
     supports_text: bool = True
     supports_binary: bool = False
+    attachment_types: set[str] | frozenset[str] = frozenset()
     batch_size: int | None = None
 
-    def _check(self, item: str | bytes):
+    def _check(self, item: str | bytes | Attachment):
+        if isinstance(item, Attachment):
+            # supports_binary predates typed attachments. Continue to accept an
+            # Attachment for those models, converting it to bytes immediately
+            # before calling embed_batch().
+            if not self.attachment_types:
+                if not self.supports_binary:
+                    raise ValueError("This model does not support attachments")
+                return
+            attachment_type = item.resolve_type()
+            if attachment_type not in self.attachment_types:
+                raise ValueError(
+                    f"This model does not support attachments of type "
+                    f"'{attachment_type}', only {', '.join(sorted(self.attachment_types))}"
+                )
         if not self.supports_binary and isinstance(item, bytes):
             raise ValueError(
                 "This model does not support binary data, only text strings"
@@ -3546,10 +3679,22 @@ class EmbeddingModel(ABC, _get_key_mixin):
                 "This model does not support text strings, only binary data"
             )
 
-    def embed(self, item: str | bytes, *, key: str | None = None) -> list[float]:
-        "Embed a single text string or binary blob, return a list of floats"
+    def _prepare_input(
+        self, item: str | bytes | Attachment
+    ) -> str | bytes | Attachment:
         self._check(item)
-        iterator = self._embed_batch([item], key=key)
+        if isinstance(item, Attachment) and not self.attachment_types:
+            content = item.content_bytes()
+            if content is None:
+                raise ValueError("Attachment has no content")
+            return content
+        return item
+
+    def embed(
+        self, item: str | bytes | Attachment, *, key: str | None = None
+    ) -> list[float]:
+        "Embed a single text string, binary blob or attachment, returning floats"
+        iterator = self._embed_batch([self._prepare_input(item)], key=key)
         try:
             return next(iterator)
         finally:
@@ -3557,22 +3702,14 @@ class EmbeddingModel(ABC, _get_key_mixin):
 
     def embed_multi(
         self,
-        items: Iterable[str | bytes],
+        items: Iterable[str | bytes | Attachment],
         batch_size: int | None = None,
         *,
         key: str | None = None,
     ) -> Iterator[list[float]]:
         "Embed multiple items in batches according to the model batch_size"
-        iter_items = iter(items)
+        iter_items = (self._prepare_input(item) for item in items)
         effective_batch_size = self.batch_size if batch_size is None else batch_size
-        if (not self.supports_binary) or (not self.supports_text):
-
-            def checking_iter(inner_items):
-                for item_to_check in inner_items:
-                    self._check(item_to_check)
-                    yield item_to_check
-
-            iter_items = checking_iter(items)
         if effective_batch_size is None:
             yield from self._embed_batch(iter_items, key=key)
             return
@@ -3583,7 +3720,10 @@ class EmbeddingModel(ABC, _get_key_mixin):
             yield from self._embed_batch(batch_items, key=key)
 
     def _embed_batch(
-        self, items: Iterable[str | bytes], *, key: str | None = None
+        self,
+        items: Iterable[str | bytes | Attachment],
+        *,
+        key: str | None = None,
     ) -> Generator[list[float], None, None]:
         resolved_key = self.get_key(key)
         try:
@@ -3603,10 +3743,13 @@ class EmbeddingModel(ABC, _get_key_mixin):
 
     @abstractmethod
     def embed_batch(
-        self, items: Iterable[str | bytes], *, key: str | None = None
+        self,
+        items: Iterable[str | bytes | Attachment],
+        *,
+        key: str | None = None,
     ) -> Iterator[list[float]]:
         """
-        Embed a batch of strings or blobs, return a list of lists of floats
+        Embed a batch of strings, blobs or attachments, returning float vectors
         """
 
     def __str__(self) -> str:
@@ -3685,8 +3828,23 @@ def _remove_titles_recursively(obj):
         # "title" has an object value and must be kept.
         if isinstance(obj.get("title"), str):
             obj.pop("title")
-        for value in obj.values():
-            _remove_titles_recursively(value)
+        for key, value in obj.items():
+            # These keywords contain JSON data, rather than child schemas.
+            if key in {"default", "const", "enum", "examples"}:
+                continue
+            # Names in schema maps may themselves be data keyword names.
+            if key in {
+                "properties",
+                "patternProperties",
+                "$defs",
+                "definitions",
+                "dependentSchemas",
+                "dependencies",
+            } and isinstance(value, dict):
+                for child_schema in value.values():
+                    _remove_titles_recursively(child_schema)
+            else:
+                _remove_titles_recursively(value)
     elif isinstance(obj, list):
         for item in obj:
             _remove_titles_recursively(item)
