@@ -32,7 +32,7 @@ def load_plugins():
     # Load any plugins specified in LLM_LOAD_PLUGINS")
     if LLM_LOAD_PLUGINS is not None:
         for package_name in [
-            name for name in LLM_LOAD_PLUGINS.split(",") if name.strip()
+            name.strip() for name in LLM_LOAD_PLUGINS.split(",") if name.strip()
         ]:
             try:
                 distribution = metadata.distribution(package_name)  # Updated call
