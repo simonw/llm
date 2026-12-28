@@ -1194,6 +1194,23 @@ def test_plugins_command():
     ]
 
 
+def test_load_plugins_strips_whitespace(monkeypatch):
+    seen = []
+
+    def fake_distribution(name):
+        seen.append(name)
+        raise plugins.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(plugins, "LLM_LOAD_PLUGINS", " alpha , beta ,, ")
+    monkeypatch.setattr(plugins, "_loaded", False)
+    monkeypatch.setattr(plugins.metadata, "distribution", fake_distribution)
+    monkeypatch.setattr(plugins.importlib, "import_module", lambda name: None)
+    monkeypatch.setattr(plugins.pm, "register", lambda *args, **kwargs: None)
+
+    plugins.load_plugins()
+    assert seen == ["alpha", "beta"]
+
+
 def tool_activity_rows(db):
     """Per-turn tool calls and results from the message store, in the
     shape the old TOOL_RESULTS_SQL produced from the legacy tables."""
