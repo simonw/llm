@@ -208,7 +208,7 @@ The other options correspond to keys in the YAML file:
 - `--service-tier` writes `service_tier: true` for models that support the `service_tier` option
 - `--api-type`, `--api-version` and `--api-engine` write the corresponding keys, used for Azure OpenAI deployments
 
-Adding a model with an ID that is already in the file is an error. Pass `--replace` to overwrite that record instead.
+Adding a model with an ID that is already in the file is an error. Pass `--replace` to overwrite that record instead. IDs and aliases share a namespace in this file. For example, if a saved model has the alias `review`, another endpoint cannot claim `review` as its ID or alias, even with `--replace`. Use a distinct `--id` when testing the same model on two endpoints.
 
 You can also edit the file by hand. `llm openai endpoint path` outputs its location, and `add` appends to the end of the file without rewriting your existing records, so comments and formatting are preserved. `--replace` and `remove` do rewrite the file, which drops any comments.
 

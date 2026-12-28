@@ -486,3 +486,53 @@ def test_endpoint_add_to_empty_document_with_end_marker(user_path):
     text = path.read_text("utf-8")
     assert text.startswith("---\n# My models\n")
     assert text.endswith("... # End\n")
+
+
+@pytest.mark.parametrize(
+    "new_id,new_alias,conflict",
+    [
+        ("short", "fresh", "short"),
+        ("other", "original", "original"),
+        ("other", "short", "short"),
+    ],
+)
+def test_endpoint_add_name_collision(user_path, new_id, new_alias, conflict):
+    assert (
+        _invoke(
+            "add", "http://localhost:8000", "-m", "original", "--alias", "short"
+        ).exit_code
+        == 0
+    )
+    path = user_path / "extra-openai-models.yaml"
+    before = path.read_binary()
+    result = _invoke(
+        "add",
+        "http://localhost:9000",
+        "-m",
+        "other",
+        "--id",
+        new_id,
+        "--alias",
+        new_alias,
+    )
+    assert result.exit_code == 1, result.output
+    assert f"'{conflict}' is already used by model 'original'" in result.output
+    assert path.read_binary() == before
+    assert llm.get_model(conflict).api_base == "http://localhost:8000"
+
+
+def test_endpoint_replace_can_keep_own_alias_but_not_take_another(user_path):
+    for model in ("one", "two"):
+        assert (
+            _invoke(
+                "add", "http://localhost:8000", "-m", model, "--alias", f"{model}-alias"
+            ).exit_code
+            == 0
+        )
+    args = ("add", "http://localhost:9000", "-m", "one", "--replace", "--alias")
+    assert _invoke(*args, "one-alias").exit_code == 0
+    assert llm.get_model("one-alias").api_base == "http://localhost:9000"
+    result = _invoke(*args, "two-alias")
+    assert result.exit_code == 1, result.output
+    assert "'two-alias' is already used by model 'two'" in result.output
+    assert llm.get_model("one-alias").api_base == "http://localhost:9000"

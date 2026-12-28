@@ -1069,6 +1069,19 @@ def register_commands(cli):
                 f"A model with ID '{model_id}' already exists in {path} - "
                 "use --replace to overwrite it"
             )
+        # IDs and aliases share a lookup table. A later record can silently
+        # redirect prompts intended for another configured endpoint.
+        for other in existing:
+            if not isinstance(other, dict) or other.get("model_id") == model_id:
+                continue
+            other_id = other.get("model_id")
+            other_aliases = other.get("aliases") or []
+            for name in (model_id, *aliases):
+                if name == other_id or name in other_aliases:
+                    raise click.ClickException(
+                        f"'{name}' is already used by model '{other_id}' in {path} - "
+                        "choose a different --id or --alias"
+                    )
         if matching:
             existing[matching[0]] = record
             _write_extra_models(path, existing)
