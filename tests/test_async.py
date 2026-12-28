@@ -98,3 +98,30 @@ async def test_cancelled_response_cannot_finish_on_later_read(mode):
         await response.text()
     assert not completed
     assert not conversation.responses
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close_after_last_chunk", [True, False])
+async def test_async_event_stream_completion(async_mock_model, close_after_last_chunk):
+    async_mock_model.enqueue(["one ", "two"])
+    conversation = async_mock_model.conversation()
+    response = conversation.prompt("q")
+    events = response.astream_events()
+    seen = []
+    async for event in events:
+        seen.append(event.chunk)
+        if close_after_last_chunk and len(seen) == 2:
+            break
+    await events.aclose()
+
+    assert seen == ["one ", "two"]
+    # The model reports usage only after yielding the last chunk.
+    if close_after_last_chunk:
+        with pytest.raises(RuntimeError, match="cancelled"):
+            await response.text()
+        assert response.output_tokens is None
+        assert not conversation.responses
+    else:
+        assert await response.text() == "one two"
+        assert (await response.usage()).output == 2
+        assert conversation.responses == [response]

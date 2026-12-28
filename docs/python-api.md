@@ -713,6 +713,8 @@ for event in response.stream_events():
 
 Event types are `"text"`, `"reasoning"`, `"tool_call_name"`, `"tool_call_args"`, and `"tool_result"`. Each event carries a `part_index` that groups events into the same logical Part (all events at the same `part_index` assemble into one Part after the stream completes). For async models, use `async for event in response.astream_events()`.
 
+When streaming a new `AsyncResponse`, let the `async for` loop finish to record the response in conversation history. A model can report usage after yielding its last chunk. Closing the event iterator with `aclose()` at that point cancels the response, and a later `await response.text()` raises `RuntimeError`.
+
 Iterating against the response object itself (`for chunk in response`) yields only text strings — reasoning and tool-call events are filtered out.
 
 (python-api-messages-reasoning)=
