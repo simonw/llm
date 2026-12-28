@@ -752,6 +752,38 @@ def test_schemas_list_yaml(schema_log_path, args, expected):
     assert re.match(expected, result.output.strip())
 
 
+def test_schemas_list_yaml_newline_property_name(db_factory, user_path):
+    """Regression test for #2041: a schema property name containing a newline
+    must not break the YAML emitted by `llm schemas list`."""
+    log_path = str(user_path / "logs_schema_newline.db")
+    db = db_factory(log_path)
+    migrate(db)
+    schema = {"type": "object", "properties": {"Total\n(USD)": {"type": "integer"}}}
+    db["schemas"].insert({"id": "newline-schema", "content": json.dumps(schema)})
+    db["responses"].insert(
+        {
+            "id": "newline-response",
+            "system": "system",
+            "prompt": "prompt",
+            "response": "{}",
+            "model": "davinci",
+            "datetime_utc": "2026-01-01T00:00:00+00:00",
+            "conversation_id": "abc123",
+            "input_tokens": 1,
+            "output_tokens": 1,
+            "schema_id": "newline-schema",
+        }
+    )
+    result = CliRunner().invoke(cli, ["schemas", "list", "-d", str(log_path)])
+    assert result.exit_code == 0
+    # Every line of the summary block scalar must be indented so the output parses as YAML.
+    parsed = yaml.safe_load(result.output)
+    assert parsed is not None
+    assert parsed[0]["id"] == "newline-schema"
+    assert parsed[0]["summary"] == "{Total\n(USD)}\n"
+    assert "    (USD)}" in result.output
+
+
 @pytest.mark.parametrize("is_nl", (False, True))
 def test_schemas_list_json(schema_log_path, is_nl):
     result = CliRunner().invoke(
