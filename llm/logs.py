@@ -1183,6 +1183,36 @@ select turns.id,
 TURN_SEARCH_RANK = "bm25(turn_search_fts, 10.0, 1.0)"
 LEGACY_SEARCH_RANK = "bm25(responses_fts, 10.0, 1.0)"
 
+# Every messages row on the chains through the given hashes - the
+# hashes themselves and all their ancestors - in one query. union
+# rather than union all, so a message that many chains share is
+# visited once. The hashes go in as a JSON array, which keeps a long
+# listing clear of SQLite's limit on bound parameters. The cross joins
+# keep the chain in the outer loop, so each step is a primary key
+# lookup rather than a scan of messages.
+CHAIN_MESSAGES_SQL = """
+with recursive chain(hash) as (
+    select value from json_each(:hashes)
+    union
+    select messages.parent_hash
+      from chain cross join messages on messages.hash = chain.hash
+     where messages.parent_hash is not null
+)
+select messages.*
+  from chain cross join messages on messages.hash = chain.hash
+"""
+
+# TURN_TOOLS_SQL for many turns at once.
+TURNS_TOOLS_SQL = """
+select turn_tools.turn_id, tools.name, tools.description
+from turn_tools join tools on tools.id = turn_tools.tool_id
+where turn_tools.turn_id in (select value from json_each(:turn_ids))
+"""
+
+# Message hashes per _load_parts call, well inside the 999 bound
+# parameters older SQLite builds allow - the call binds one per hash.
+_PARTS_BATCH_SIZE = 500
+
 
 def _text_of(parts, kind) -> str:
     "Concatenated text of every part of ``kind`` in order."
@@ -1203,6 +1233,7 @@ class _LogRowBuilder:
     however many turns' chains pass through them, and a model's
     ``json_replacements`` are resolved once per model id rather than
     once per row - each resolution rebuilds the plugin model registry.
+    prefetch() reads all of that for a page of rows up front.
     """
 
     def __init__(self, store: "LogStore"):
@@ -1213,6 +1244,8 @@ class _LogRowBuilder:
         self._messages: dict[str, Message] = {}
         # model id -> json_replacements (None when unknown)
         self._model_replacements: dict[str | None, Any] = {}
+        # turn id -> (name, description) pairs, for prefetched turns
+        self._tool_pairs: dict[str, list[tuple[str, str]]] = {}
 
     def build(self, row: dict) -> dict:
         inputs = self._chain(row["parent_message_hash"])
@@ -1296,6 +1329,56 @@ class _LogRowBuilder:
 
     # -- memoized reads ------------------------------------------------
 
+    def prefetch(self, rows: list[dict]) -> None:
+        """Read what build() needs for ``rows`` in a handful of queries.
+
+        Every message on the rows' chains comes back from one recursive
+        query, their parts in batches and the tools of every turn with a
+        payload to resolve from one more query, so build() finds it all
+        in memory instead of reading each row's messages one at a time.
+        """
+        hashes = {
+            hash_
+            for row in rows
+            for hash_ in (row["parent_message_hash"], row["tip_message_hash"])
+            if hash_ and hash_ not in self._messages
+        }
+        if hashes:
+            new_rows = []
+            for message_row in self.store.db.query(
+                CHAIN_MESSAGES_SQL, {"hashes": json.dumps(sorted(hashes))}
+            ):
+                if message_row["hash"] not in self._messages:
+                    self._message_rows[message_row["hash"]] = message_row
+                    new_rows.append(message_row)
+            self._add_messages(new_rows)
+        turn_ids = [
+            row["id"]
+            for row in rows
+            if row.get("response_json") and row["id"] not in self._tool_pairs
+        ]
+        if turn_ids:
+            for turn_id in turn_ids:
+                self._tool_pairs[turn_id] = []
+            for tool_row in self.store.db.query(
+                TURNS_TOOLS_SQL, {"turn_ids": json.dumps(turn_ids)}
+            ):
+                self._tool_pairs[tool_row["turn_id"]].append(
+                    (tool_row["name"], tool_row["description"])
+                )
+
+    def _add_messages(self, message_rows: list[dict]) -> None:
+        "Build and remember the Message for each row, reading parts in batches."
+        for start in range(0, len(message_rows), _PARTS_BATCH_SIZE):
+            batch = message_rows[start : start + _PARTS_BATCH_SIZE]
+            parts_by_message = self.store._load_parts([row["hash"] for row in batch])
+            for row in batch:
+                self._messages[row["hash"]] = Message(
+                    role=row["role"],
+                    parts=parts_by_message.get(row["hash"], []),
+                    provider_metadata=_load(row["provider_metadata"]),
+                )
+
     def _message_row(self, hash_: str) -> dict | None:
         "The messages row for ``hash_``, read at most once per builder."
         if hash_ not in self._message_rows:
@@ -1327,14 +1410,7 @@ class _LogRowBuilder:
                 raise KeyError(hash_)
             missing.append(row)
             hash_ = row["parent_hash"]
-        if missing:
-            parts_by_message = self.store._load_parts([row["hash"] for row in missing])
-            for row in missing:
-                self._messages[row["hash"]] = Message(
-                    role=row["role"],
-                    parts=parts_by_message.get(row["hash"], []),
-                    provider_metadata=_load(row["provider_metadata"]),
-                )
+        self._add_messages(missing)
         chain: list[Message] = []
         hash_ = tip
         while hash_ is not None:
@@ -1358,7 +1434,11 @@ class _LogRowBuilder:
                 resolve_payload(
                     condensed,
                     outputs,
-                    self.store._turn_tool_pairs(row["id"]),
+                    (
+                        self._tool_pairs[row["id"]]
+                        if row["id"] in self._tool_pairs
+                        else self.store._turn_tool_pairs(row["id"])
+                    ),
                     schema=_load(row.get("schema_json")),
                     model_replacements=(
                         self._model_replacements_for(row.get("model"))
@@ -1491,8 +1571,10 @@ def log_rows(
         order_by=order_by,
         limit=f" limit {count}" if count else "",
     )
+    rows = list(store.db.query(sql, params))
     builder = _LogRowBuilder(store)
-    return [builder.build(row) for row in store.db.query(sql, params)]
+    builder.prefetch(rows)
+    return [builder.build(row) for row in rows]
 
 
 def _tool_result_clause(extra: str = "") -> str:
@@ -1517,6 +1599,127 @@ def log_row_extras(store: "LogStore", row: dict) -> dict:
     builder kept hold of. Fragments come from turn_fragments - what the
     call was given - so `-f` and the displayed list agree.
     """
+    return log_rows_extras(store, [row])[row["id"]]
+
+
+# The lookups behind log_rows_extras, each one query for a whole
+# listing. Tools come back in tool id order, the order a single-turn
+# lookup through the turn_tools primary key returns them in.
+LOG_TOOLS_SQL = """
+select turn_tools.turn_id, tools.id, tools.hash, tools.name,
+       tools.description, tools.input_schema,
+       tool_instances.name as instance_name,
+       tool_instances.arguments as instance_arguments
+from tools join turn_tools on turn_tools.tool_id = tools.id
+left join tool_instances
+    on tool_instances.id = turn_tools.instance_id
+where turn_tools.turn_id in (select value from json_each(:turn_ids))
+order by turn_tools.turn_id, tools.id
+"""
+
+LOG_FRAGMENTS_SQL = """
+select turn_fragments.turn_id, turn_fragments.kind, fragments.hash,
+       fragments.content,
+       (select json_group_array(fragment_aliases.alias)
+          from fragment_aliases
+         where fragment_aliases.fragment_id = fragments.id) as aliases
+from turn_fragments
+join fragments on fragments.id = turn_fragments.fragment_id
+where turn_fragments.turn_id in (select value from json_each(:turn_ids))
+order by turn_fragments.turn_id, turn_fragments."order"
+"""
+
+LOG_TOOL_PARTS_SQL = """
+select message_hash, type, id, payload from parts
+where message_hash in (select value from json_each(:hashes))
+and type in ('tool_call', 'tool_result')
+order by message_hash, position
+"""
+
+LOG_TOOL_INSTANCES_SQL = """
+select tool_instantiations.turn_id, tool_instantiations.tool_call_id,
+       tool_instances.name, tool_instances.plugin, tool_instances.arguments
+from tool_instantiations
+join tool_instances
+    on tool_instances.id = tool_instantiations.instance_id
+where tool_instantiations.turn_id in (select value from json_each(:turn_ids))
+"""
+
+
+def log_rows_extras(store: "LogStore", rows: list[dict]) -> dict[str, dict]:
+    """log_row_extras for many rows at once, keyed by turn id.
+
+    Each kind of extra is read with one query across all of the rows,
+    rather than one query per row.
+    """
+    if not rows:
+        return {}
+    turn_ids = json.dumps([row["id"] for row in rows])
+
+    # The tool call and tool result parts of every message involved,
+    # for the parts row ids _part_ids hands out.
+    hashes: list = []
+    for row in rows:
+        hashes += row.get("_output_message_hashes") or [row.get("_tip_message_hash")]
+        hashes += row.get("_input_message_hashes") or []
+    message_hashes = sorted({hash_ for hash_ in hashes if hash_})
+    tool_parts: dict[tuple[str, str], list[tuple[Any, int]]] = {}
+    if message_hashes:
+        for part_row in store.db.query(
+            LOG_TOOL_PARTS_SQL, {"hashes": json.dumps(message_hashes)}
+        ):
+            key = (part_row["message_hash"], part_row["type"])
+            tool_call_id = json.loads(part_row["payload"]).get("tool_call_id")
+            tool_parts.setdefault(key, []).append((tool_call_id, part_row["id"]))
+
+    tool_rows: dict[str, list[dict]] = {}
+    for tool_row in store.db.query(LOG_TOOLS_SQL, {"turn_ids": turn_ids}):
+        tool_rows.setdefault(tool_row["turn_id"], []).append(tool_row)
+
+    fragment_rows: dict[str, list[dict]] = {}
+    for fragment_row in store.db.query(LOG_FRAGMENTS_SQL, {"turn_ids": turn_ids}):
+        turn_id = fragment_row.pop("turn_id")
+        fragment_rows.setdefault(turn_id, []).append(fragment_row)
+
+    # Which configured toolbox instance served each call, for display.
+    # Scoped to the turn: providers with per-request counters can reuse
+    # the same tool_call_id across independent turns.
+    instances: dict[str, dict[str, dict]] = {}
+    if any(
+        isinstance(part, ToolResultPart) and part.tool_call_id
+        for row in rows
+        for part in row.get("_input_parts", []) + row.get("_output_parts", [])
+    ):
+        for instance_row in store.db.query(
+            LOG_TOOL_INSTANCES_SQL, {"turn_ids": turn_ids}
+        ):
+            turn_instances = instances.setdefault(instance_row["turn_id"], {})
+            turn_instances[instance_row["tool_call_id"]] = {
+                "name": instance_row["name"],
+                "plugin": instance_row["plugin"],
+                "arguments": instance_row["arguments"],
+            }
+
+    return {
+        row["id"]: _log_row_extras(
+            row,
+            tool_parts,
+            tool_rows.get(row["id"], []),
+            fragment_rows.get(row["id"], []),
+            instances.get(row["id"], {}),
+        )
+        for row in rows
+    }
+
+
+def _log_row_extras(
+    row: dict,
+    tool_parts: dict,
+    tool_rows: list[dict],
+    fragment_rows: list[dict],
+    instances: dict,
+) -> dict:
+    "Assemble one row's extras from what log_rows_extras read."
     attachments = [
         _attachment_summary(part.attachment)
         for part in row.get("_input_parts", [])
@@ -1529,11 +1732,13 @@ def log_row_extras(store: "LogStore", row: dict) -> dict:
     output_message_hashes = row.get("_output_message_hashes") or [
         row.get("_tip_message_hash")
     ]
-    call_ids = _part_ids(store, output_message_hashes, "tool_call")
-    result_ids = _part_ids(store, row.get("_input_message_hashes") or [], "tool_result")
+    call_ids = _part_ids(tool_parts, output_message_hashes, "tool_call")
+    result_ids = _part_ids(
+        tool_parts, row.get("_input_message_hashes") or [], "tool_result"
+    )
     # Server-executed tools produce their results inside the response
     # itself, so those parts sit in the output messages.
-    server_result_ids = _part_ids(store, output_message_hashes, "tool_result")
+    server_result_ids = _part_ids(tool_parts, output_message_hashes, "tool_result")
 
     # input_schema is rendered as a dict, so decode it here rather than
     # handing the caller the raw JSON text out of the column.
@@ -1553,18 +1758,7 @@ def log_row_extras(store: "LogStore", row: dict) -> dict:
                 else None
             ),
         }
-        for tool_row in store.db.query(
-            """
-            select tools.id, tools.hash, tools.name, tools.description,
-                   tools.input_schema, tool_instances.name as instance_name,
-                   tool_instances.arguments as instance_arguments
-            from tools join turn_tools on turn_tools.tool_id = tools.id
-            left join tool_instances
-                on tool_instances.id = turn_tools.instance_id
-            where turn_tools.turn_id = ?
-            """,
-            [row["id"]],
-        )
+        for tool_row in tool_rows
     ]
     # Resolved through this turn's own turn_tools rows - definitions
     # sharing a name can differ between turns, and a global map would
@@ -1595,11 +1789,6 @@ def log_row_extras(store: "LogStore", row: dict) -> dict:
         for part in row.get("_output_parts", [])
         if isinstance(part, ToolResultPart)
     ]
-    instances = _instances_by_tool_call_id(
-        store,
-        row["id"],
-        [part.tool_call_id for part, _ in result_parts if part.tool_call_id],
-    )
     tool_results = [
         {
             "id": (server_result_ids if server_executed else result_ids).get(
@@ -1621,21 +1810,9 @@ def log_row_extras(store: "LogStore", row: dict) -> dict:
         "prompt_fragments": [],
         "system_fragments": [],
     }
-    for fragment_row in store.db.query(
-        """
-        select turn_fragments.kind, fragments.hash, fragments.content,
-               (select json_group_array(fragment_aliases.alias)
-                  from fragment_aliases
-                 where fragment_aliases.fragment_id = fragments.id) as aliases
-        from turn_fragments
-        join fragments on fragments.id = turn_fragments.fragment_id
-        where turn_fragments.turn_id = ?
-        order by turn_fragments."order"
-        """,
-        [row["id"]],
-    ):
+    for fragment_row in fragment_rows:
         key = f"{fragment_row['kind']}_fragments"
-        fragments[key].append(dict(fragment_row))
+        fragments[key].append(fragment_row)
 
     return {
         "attachments": attachments,
@@ -1659,52 +1836,18 @@ def _attachment_summary(attachment) -> dict:
     }
 
 
-def _part_ids(store: "LogStore", message_hashes: list, type: str) -> dict:
-    "Map tool_call_id to the parts row id, across the given messages."
-    message_hashes = [hash_ for hash_ in message_hashes if hash_]
-    if not message_hashes:
-        return {}
-    placeholders = ",".join("?" * len(message_hashes))
-    return {
-        json.loads(part_row["payload"]).get("tool_call_id"): part_row["id"]
-        for part_row in store.db.query(
-            f"select id, payload from parts"
-            f" where message_hash in ({placeholders}) and type = ?",
-            message_hashes + [type],
-        )
-    }
+def _part_ids(tool_parts: dict, message_hashes: list, type: str) -> dict:
+    """Map tool_call_id to the parts row id, across the given messages.
 
-
-def _instances_by_tool_call_id(
-    store: "LogStore", turn_id: str, tool_call_ids: list
-) -> dict:
-    """Which configured toolbox instance served each call, for display.
-
-    Scoped to the turn: providers with per-request counters can reuse
-    the same tool_call_id across independent turns.
+    Messages are taken in hash order and parts in position order - the
+    order a ``message_hash in (...)`` lookup reads them through the
+    parts index - and a tool_call_id that repeats maps to the last one.
     """
-    if not tool_call_ids:
-        return {}
-    placeholders = ",".join("?" * len(tool_call_ids))
-    return {
-        row["tool_call_id"]: {
-            "name": row["name"],
-            "plugin": row["plugin"],
-            "arguments": row["arguments"],
-        }
-        for row in store.db.query(
-            f"""
-            select tool_instantiations.tool_call_id, tool_instances.name,
-                   tool_instances.plugin, tool_instances.arguments
-            from tool_instantiations
-            join tool_instances
-                on tool_instances.id = tool_instantiations.instance_id
-            where tool_instantiations.turn_id = ?
-            and tool_instantiations.tool_call_id in ({placeholders})
-            """,
-            [turn_id] + tool_call_ids,
-        )
-    }
+    ids: dict = {}
+    for hash_ in sorted({hash_ for hash_ in message_hashes if hash_}):
+        for tool_call_id, part_id in tool_parts.get((hash_, type), []):
+            ids[tool_call_id] = part_id
+    return ids
 
 
 # -- legacy rows ---------------------------------------------------------

@@ -67,7 +67,7 @@ from llm.models import _BaseChainResponse, _BaseConversation
 from .logs import (
     LogStore,
     legacy_log_row_extras,
-    log_row_extras,
+    log_rows_extras,
     merged_log_rows,
 )
 from .migrations import migrate
@@ -1701,15 +1701,15 @@ def annotate_log_rows(db, rows, expand=False, truncate=False):
     """
     store = LogStore(db)
     # New rows carry their extras in the row's parts; legacy rows
-    # batch-fetch from the legacy tables.
+    # batch-fetch from the legacy tables. Both are fetched for all the
+    # rows at once rather than row by row.
     legacy_extras = legacy_log_row_extras(
         db, [row["id"] for row in rows if row.get("_legacy")]
     )
+    new_extras = log_rows_extras(store, [row for row in rows if not row.get("_legacy")])
     extras_by_id = {
         row["id"]: (
-            legacy_extras[row["id"]]
-            if row.get("_legacy")
-            else log_row_extras(store, row)
+            legacy_extras[row["id"]] if row.get("_legacy") else new_extras[row["id"]]
         )
         for row in rows
     }

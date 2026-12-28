@@ -19,6 +19,7 @@ from llm.logs import (
     LogStore,
     canonical_json,
     log_row_extras,
+    log_rows_extras,
     merged_log_rows,
     message_hash,
 )
@@ -947,6 +948,75 @@ class TestPerTurnToolResolution:
         }
         assert len(descriptions_to_ids) == 2
         assert len(set(descriptions_to_ids.values())) == 2
+
+
+class TestListingQueries:
+    """A listing reads each kind of row for all the turns it shows at
+    once - parts in batches - rather than once per turn or per message."""
+
+    def log_turn(self, mock_model, db, prompt, conversation=None):
+        tool = llm.Tool(name="lookup", description="Look it up", input_schema={})
+        model = conversation or mock_model
+        mock_model.enqueue(["ok"])
+        response = model.prompt(
+            prompt,
+            fragments=["shared fragment", f"fragment for {prompt}"],
+            tools=[tool],
+            tool_results=[
+                llm.ToolResult(name="lookup", output="found", tool_call_id="r1")
+            ],
+        )
+        response.add_tool_call(llm.ToolCall(name="lookup", arguments={"q": prompt}))
+        response.text()
+        response.log_to_db(db)
+
+    def listing_queries(self, store, **kwargs):
+        statements = []
+        store.db.conn.set_trace_callback(statements.append)
+        try:
+            rows = merged_log_rows(store, **kwargs)
+            extras = log_rows_extras(store, rows)
+        finally:
+            store.db.conn.set_trace_callback(None)
+        assert extras.keys() == {row["id"] for row in rows}
+        return len(statements)
+
+    def test_query_count_does_not_grow_with_turns(self, store, mock_model):
+        for i in range(3):
+            self.log_turn(mock_model, store.db, f"question {i}")
+        three_turns = self.listing_queries(store)
+        for i in range(3, 30):
+            self.log_turn(mock_model, store.db, f"question {i}")
+        assert self.listing_queries(store) == three_turns
+
+    def test_query_count_does_not_grow_with_conversation_length(
+        self, store, mock_model
+    ):
+        conversation = mock_model.conversation()
+        for i in range(2):
+            self.log_turn(mock_model, store.db, f"turn {i}", conversation)
+        short = self.listing_queries(store, count=1)
+        for i in range(2, 20):
+            self.log_turn(mock_model, store.db, f"turn {i}", conversation)
+        assert self.listing_queries(store, count=1) == short
+
+    def test_batched_extras_match_one_row_at_a_time(self, store, mock_model):
+        conversation = mock_model.conversation()
+        for i in range(4):
+            self.log_turn(mock_model, store.db, f"single {i}")
+            self.log_turn(mock_model, store.db, f"turn {i}", conversation)
+        rows = merged_log_rows(store)
+        batched = log_rows_extras(store, rows)
+        for row in rows:
+            assert batched[row["id"]] == log_row_extras(store, row)
+
+    def test_parts_are_read_in_batches(self, store, mock_model, monkeypatch):
+        conversation = mock_model.conversation()
+        for i in range(4):
+            self.log_turn(mock_model, store.db, f"turn {i}", conversation)
+        expected = merged_log_rows(store)
+        monkeypatch.setattr(llm.logs, "_PARTS_BATCH_SIZE", 3)
+        assert merged_log_rows(store) == expected
 
 
 class TestRepeatedFragments:
