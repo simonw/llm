@@ -369,6 +369,8 @@ Usage: llm logs list [OPTIONS]
 Options:
   -n, --count INTEGER         Number of entries to show - defaults to 3, use 0
                               for all
+  --nth N                     Show only the Nth most recent entry or Nth search
+                              result  [1<=x<=9223372036854775807]
   -d, --database FILE         Path to log database
   -m, --model TEXT            Filter by model or model alias
   -q, --query TEXT            Search for logs matching this string
