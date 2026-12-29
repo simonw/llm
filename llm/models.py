@@ -1952,6 +1952,7 @@ class Response(_BaseResponse):
         after_call: AfterCallSync | None = None,
         tool_calls_list: list[ToolCall] | None = None,
         tools: list[ToolDef] | None = None,
+        _preserve_missing_ids: bool = False,
     ) -> list[ToolResult]:
         """Execute tool calls using this response's tools.
 
@@ -1976,6 +1977,8 @@ class Response(_BaseResponse):
         }
         if tool_calls_list is None:
             tool_calls_list = self.tool_calls()
+        elif not _preserve_missing_ids:
+            tool_calls_list = [_ensure_tool_call_id(call) for call in tool_calls_list]
 
         # Run prepare() on all Toolbox instances that need it
         for tool_to_prep in tools_by_name.values():
@@ -2086,7 +2089,6 @@ class Response(_BaseResponse):
 
     def execute_tool_call(self, tool_call: ToolCall) -> ToolResult:
         "Utility method for manually executing a tool call with callbacks"
-        tool_call = _ensure_tool_call_id(tool_call)
         return self.execute_tool_calls(
             before_call=cast(BeforeCallSync | None, self.before_call),
             after_call=cast(AfterCallSync | None, self.after_call),
@@ -2336,6 +2338,7 @@ class AsyncResponse(_BaseResponse):
         after_call: AfterCallAsync | None = None,
         tool_calls_list: list[ToolCall] | None = None,
         tools: list[ToolDef] | None = None,
+        _preserve_missing_ids: bool = False,
     ) -> list[ToolResult]:
         """Execute tool calls using this response's tools.
 
@@ -2355,6 +2358,8 @@ class AsyncResponse(_BaseResponse):
 
         if tool_calls_list is None:
             tool_calls_list = await self.tool_calls()
+        elif not _preserve_missing_ids:
+            tool_calls_list = [_ensure_tool_call_id(call) for call in tool_calls_list]
         effective_tools = _wrap_tools(tools) if tools is not None else self.prompt.tools
         tools_by_name = {
             tool.name: tool for tool in effective_tools if isinstance(tool, Tool)
@@ -2585,7 +2590,6 @@ class AsyncResponse(_BaseResponse):
 
     async def execute_tool_call(self, tool_call: ToolCall) -> ToolResult:
         "Asynchronous counterpart to :meth:`Response.execute_tool_call`."
-        tool_call = _ensure_tool_call_id(tool_call)
         results = await self.execute_tool_calls(
             before_call=cast(BeforeCallAsync | None, self.before_call),
             after_call=cast(AfterCallAsync | None, self.after_call),
@@ -3042,6 +3046,7 @@ class ChainResponse(_BaseChainResponse):
                 before_call=self.before_call,
                 after_call=self.after_call,
                 tool_calls_list=pending_tool_calls,
+                _preserve_missing_ids=True,  # Older histories match results by name
             )
             initial_response = Response(
                 self._resume_prompt(tool_results),
@@ -3190,6 +3195,7 @@ class AsyncChainResponse(_BaseChainResponse):
                 before_call=self.before_call,
                 after_call=self.after_call,
                 tool_calls_list=pending_tool_calls,
+                _preserve_missing_ids=True,  # Older histories match results by name
             )
             initial_response = AsyncResponse(
                 self._resume_prompt(tool_results),

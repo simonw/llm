@@ -336,7 +336,9 @@ def test_no_resume_without_tools():
     assert "tool_results" not in json.loads(output)
 
 
-def test_resume_matches_idless_calls_by_name():
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_async", [False, True])
+async def test_resume_matches_idless_calls_by_name(is_async):
     # Histories persisted before guaranteed ids may have None ids
     executed = []
 
@@ -358,9 +360,13 @@ def test_resume_matches_idless_calls_by_name():
             parts=[ToolResultPart(name="upper", output="A", tool_call_id=None)],
         ),
     ]
-    model = llm.get_model("echo")
+    model = llm.get_async_model("echo") if is_async else llm.get_model("echo")
     chain = model.chain(None, messages=history, tools=[upper])
-    chain.text()
+    output = await chain.text() if is_async else chain.text()
+    # Keep the new result matchable by name if the history is resumed again
+    assert json.loads(output)["tool_results"] == [
+        {"name": "upper", "output": "B", "tool_call_id": None}
+    ]
     # One result already present: only one of the two calls re-executes
     assert executed == ["b"]
 
