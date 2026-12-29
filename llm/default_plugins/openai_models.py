@@ -2283,7 +2283,7 @@ class _SharedResponses(_Shared):
                 continue
 
             text_bits: list[str] = []
-            attachment_items: list[dict[str, Any]] = []
+            content: list[dict[str, Any]] = []
             tool_call_items: list[dict[str, Any]] = []
             tool_result_items: list[dict[str, Any]] = []
             reasoning_items: list[dict[str, Any]] = []
@@ -2292,7 +2292,13 @@ class _SharedResponses(_Shared):
                 if isinstance(part, TextPart):
                     text_bits.append(part.text)
                 elif isinstance(part, AttachmentPart) and part.attachment:
-                    attachment_items.append(
+                    # Keep each run of text next to the attachment it describes.
+                    if msg.role == "user" and text_bits:
+                        content.append(
+                            {"type": "input_text", "text": "".join(text_bits)}
+                        )
+                        text_bits.clear()
+                    content.append(
                         _responses_attachment(
                             part.attachment, image_detail=image_detail
                         )
@@ -2349,13 +2355,11 @@ class _SharedResponses(_Shared):
                 continue
 
             if msg.role == "user":
-                if attachment_items:
-                    content: list[dict[str, Any]] = []
+                if content:
                     if text_bits:
                         content.append(
                             {"type": "input_text", "text": "".join(text_bits)}
                         )
-                    content.extend(attachment_items)
                     items.append({"role": "user", "content": content})
                 elif text_bits:
                     items.append({"role": "user", "content": "".join(text_bits)})
