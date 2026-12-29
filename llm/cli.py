@@ -1793,6 +1793,12 @@ def logs_json_for_response_ids(db, ids):
     help="Number of entries to show - defaults to 3, use 0 for all",
 )
 @click.option(
+    "--nth",
+    type=click.IntRange(1, 2**63 - 1),  # SQLite LIMIT is a signed 64-bit integer
+    metavar="N",
+    help="Show only the Nth most recent entry or Nth search result",
+)
+@click.option(
     "-p",
     "--path",
     type=click.Path(readable=True, exists=True, dir_okay=False),
@@ -1887,6 +1893,7 @@ def logs_json_for_response_ids(db, ids):
 )
 def logs_list(
     count,
+    nth,
     path,
     database,
     model,
@@ -1915,6 +1922,11 @@ def logs_list(
     expand,
 ) -> None:
     "Show logged prompts and their responses"
+    if nth is not None:
+        if count is not None:
+            raise click.UsageError("--nth and --count are mutually exclusive")
+        count = nth
+
     if database and not path:
         path = database
     path = pathlib.Path(path or logs_db_path())
@@ -1939,7 +1951,7 @@ def logs_list(
         )
         raise click.ClickException(f"Cannot use --short and {invalid} together")
 
-    if response and not current_conversation and not conversation_id:
+    if response and nth is None and not current_conversation and not conversation_id:
         current_conversation = True
 
     if current_conversation:
@@ -2002,6 +2014,10 @@ def logs_list(
                 "documentation at https://sqlite.org/fts5.html#full_text_query_syntax"
             )
         raise
+
+    # Select from the merged history before reversing for display.
+    if nth is not None:
+        rows = rows[nth - 1 : nth]
 
     # Newest first out of the query, but read chronologically - except
     # for search results, which are already most-relevant first.
