@@ -1303,6 +1303,7 @@ def chat(
         if model_id is None and template_obj.model:
             model_id = template_obj.model
         tools, python_tools = _merge_template_tools(template_obj, tools, python_tools)
+        options = _merge_template_options(template_obj, options)
 
     # Figure out which model we are using
     if model_id is None:

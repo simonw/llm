@@ -321,6 +321,32 @@ def test_chat_options(mock_model, logs_db, user_path):
 
 
 @pytest.mark.xfail(sys.platform == "win32", reason="Expected to fail on Windows")
+def test_chat_template_options(mock_model, logs_db, templates_path):
+    (templates_path / "opts.yaml").write_text(
+        "model: mock\noptions:\n  max_tokens: 7\n", "utf-8"
+    )
+    runner = CliRunner()
+    mock_model.enqueue(["Template options response"])
+    result = runner.invoke(
+        llm.cli.cli, ["chat", "-t", "opts"], input="Hi\nquit\n", catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    # Explicit -o should take precedence over the template's options
+    mock_model.enqueue(["Override options response"])
+    result = runner.invoke(
+        llm.cli.cli,
+        ["chat", "-t", "opts", "-o", "max_tokens", "10"],
+        input="Hi again\nquit\n",
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert [row["options_json"] for row in logged_rows(logs_db)] == [
+        '{"max_tokens": 7}',
+        '{"max_tokens": 10}',
+    ]
+
+
+@pytest.mark.xfail(sys.platform == "win32", reason="Expected to fail on Windows")
 @pytest.mark.parametrize(
     "input,expected",
     (
