@@ -1340,6 +1340,34 @@ def test_add_tool_call_synthesizes_missing_tool_call_id():
     assert ids[0] != ids[2]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_async", [False, True])
+async def test_explicit_tool_calls_get_distinct_ids(is_async):
+    records = {}
+
+    def store(key: str, llm_tool_call) -> str:
+        records[llm_tool_call.tool_call_id] = key
+        return key
+
+    model = llm.get_async_model("echo") if is_async else llm.get_model("echo")
+    response = model.prompt("hello", tools=[store])
+    calls = [
+        llm.ToolCall("store", {"key": "a"}),
+        llm.ToolCall("store", {"key": "b"}),
+        llm.ToolCall("store", {"key": "c"}, tool_call_id="given"),
+    ]
+    results = response.execute_tool_calls(tool_calls_list=calls)
+    if is_async:
+        results = await results
+
+    ids = [result.tool_call_id for result in results]
+    assert all(i and i.startswith("tc_") for i in ids[:2])
+    assert ids[0] != ids[1]
+    assert ids[2] == "given"
+    assert records == {ids[0]: "a", ids[1]: "b", "given": "c"}
+    assert [call.tool_call_id for call in calls] == [None, None, "given"]
+
+
 def test_tool_call_ids_guaranteed_through_chain():
     seen_before_call = []
     captured = {}
