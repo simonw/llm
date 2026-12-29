@@ -1666,6 +1666,20 @@ class _Shared:
         return kwargs
 
 
+def _streamed_tool_call_deltas(deltas, pending_ids):
+    """Some compatible endpoints announce a tool slot before its function."""
+    for call in deltas:
+        if call.function is None:
+            if call.index is not None and call.id:
+                pending_ids[call.index] = call.id
+            continue
+        if call.index in pending_ids:
+            pending_id = pending_ids.pop(call.index)
+            if not call.id:
+                call.id = pending_id
+        yield call
+
+
 def _streamed_tool_call_index(tool_calls, tool_call):
     """Key for one streamed tool-call delta.
 
@@ -1737,12 +1751,15 @@ class Chat(_Shared, KeyModel):
             )
             chunks = []
             tool_calls: dict[int, Any] = {}
+            pending_ids: dict[int, str] = {}
             for chunk in completion:
                 chunks.append(chunk)
                 if chunk.usage:
                     usage = chunk.usage.model_dump()
                 if chunk.choices and chunk.choices[0].delta:
-                    for tool_call in chunk.choices[0].delta.tool_calls or []:
+                    for tool_call in _streamed_tool_call_deltas(
+                        chunk.choices[0].delta.tool_calls or [], pending_ids
+                    ):
                         if tool_call.function.arguments is None:
                             tool_call.function.arguments = ""
                         idx = _streamed_tool_call_index(tool_calls, tool_call)
@@ -1856,12 +1873,15 @@ class AsyncChat(_Shared, AsyncKeyModel):
             )
             chunks = []
             tool_calls: dict[int, Any] = {}
+            pending_ids: dict[int, str] = {}
             async for chunk in completion:
                 if chunk.usage:
                     usage = chunk.usage.model_dump()
                 chunks.append(chunk)
                 if chunk.choices and chunk.choices[0].delta:
-                    for tool_call in chunk.choices[0].delta.tool_calls or []:
+                    for tool_call in _streamed_tool_call_deltas(
+                        chunk.choices[0].delta.tool_calls or [], pending_ids
+                    ):
                         if tool_call.function.arguments is None:
                             tool_call.function.arguments = ""
                         idx = _streamed_tool_call_index(tool_calls, tool_call)
