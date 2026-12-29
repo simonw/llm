@@ -264,6 +264,45 @@ def test_logs_json(n, log_path):
     assert len(logs) == expected_length
 
 
+def test_logs_nth(log_path, mock_model):
+    # The latest two entries are in separate conversations, preceded by
+    # the legacy responses from log_path.
+    runner = CliRunner()
+    for word in ("first", "second"):
+        mock_model.enqueue([word])
+        result = runner.invoke(cli, ["-m", "mock", word], catch_exceptions=False)
+        assert result.exit_code == 0
+
+    def nth(n, *args):
+        result = runner.invoke(
+            cli, ["logs", "--nth", str(n), *args], catch_exceptions=False
+        )
+        assert result.exit_code == 0
+        return result.output
+
+    assert nth(1, "-r") == "second\n"
+    assert nth(2, "-r") == "first\n"
+    assert nth(2, "-r", "-c") == ""
+    assert [row["model"] for row in json.loads(nth(3, "--json"))] == ["davinci"]
+    assert nth(1, "-m", "davinci", "-r").startswith("response\n")
+    assert json.loads(nth(3, "--json", "-m", "mock")) == []
+
+
+@pytest.mark.parametrize(
+    "args, error",
+    [
+        (["--nth", "0"], "Invalid value for '--nth'"),
+        (["--nth", "-1"], "Invalid value for '--nth'"),
+        (["--nth", str(2**63)], "Invalid value for '--nth'"),
+        (["--nth", "2", "-n", "0"], "--nth and --count are mutually exclusive"),
+    ],
+)
+def test_logs_nth_invalid(args, error):
+    result = CliRunner().invoke(cli, ["logs", *args], catch_exceptions=False)
+    assert result.exit_code == 2
+    assert error in result.output
+
+
 @pytest.mark.parametrize(
     "args", (["-r"], ["--response"], ["list", "-r"], ["list", "--response"])
 )
@@ -471,6 +510,18 @@ def test_logs_search_prompt_outranks_response(mock_model, logs_db):
         "explain python generators",
         "how do I sort a list",
     ]
+
+
+def test_logs_nth_search_order(mock_model, logs_db):
+    runner = CliRunner()
+    # The older entry matches in the more heavily weighted prompt column.
+    for prompt, reply in [("python", "a snake"), ("a language", "python")]:
+        mock_model.enqueue([reply])
+        runner.invoke(cli, ["-m", "mock", prompt], catch_exceptions=False)
+    args = ["logs", "-q", "python", "--nth", "2", "-r"]
+    assert runner.invoke(cli, args, catch_exceptions=False).output == "python\n"
+    result = runner.invoke(cli, [*args, "--latest"], catch_exceptions=False)
+    assert result.output == "a snake\n"
 
 
 def test_logs_search_excludes_fragment_content(mock_model, logs_db, tmpdir):
