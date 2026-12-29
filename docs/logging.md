@@ -85,6 +85,25 @@ Or `-n 0` to see everything that has ever been logged:
 ```bash
 llm logs -n 0
 ```
+
+Use `--nth N` instead of `-n` to select a single entry, counting from 1
+after applying any filters.
+
+```bash
+# Show the second most recent entry
+llm logs --nth 2
+
+# Show just its response
+llm logs --nth 2 -r
+
+# Show the third most recent response in the current conversation
+llm logs --nth 3 -r -c
+```
+
+With `-q`, `--nth` counts by search relevance. Add `--latest` to count
+from the most recent match instead. If there are fewer than N matches,
+the command returns no entries.
+
 You can truncate the display of the prompts and responses using the `-t/--truncate` option. This can help make the JSON output more readable - though the `--short` option is usually better.
 ```bash
 llm logs -n 1 -t --json
