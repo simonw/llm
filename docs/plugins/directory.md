@@ -56,6 +56,7 @@ The following plugins add new {ref}`tools <tools>` that can be used by models:
 - **[llm-tools-datasette](https://github.com/simonw/llm-tools-datasette)** can run SQL queries against a remote [Datasette](https://datasette.io/) instance.
 - **[llm-tools-exa](https://github.com/daturkel/llm-tools-exa)** by Dan Turkel can perform web searches and question-answering using [exa.ai](https://exa.ai/).
 - **[llm-tools-rag](https://github.com/daturkel/llm-tools-rag)** by Dan Turkel can perform searches over your LLM embedding collections for simple RAG.
+- **[llm-claude-mem](https://github.com/mahalakshmitagore/llm-claude-mem)** provides read-only search over observations recorded by coding agents in a local [Claude-Mem](https://github.com/thedotmack/claude-mem) worker, using a `ClaudeMem("my-project")` toolbox with search, timeline and details tools. It can also load search results as fragments: `llm -f 'cmem:query'`.
 
 (plugin-directory-loaders)=
 ## Fragments and template loaders
