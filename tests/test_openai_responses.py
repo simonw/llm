@@ -771,6 +771,30 @@ def test_non_reasoning_responses_model_omits_encrypted_reasoning_include(httpx2_
     assert "reasoning" not in request_body
 
 
+def test_responses_keeps_captions_next_to_images(httpx2_mock):
+    httpx2_mock.add_response(
+        method="POST",
+        url="https://api.openai.com/v1/responses",
+        json=_text_response_json(),
+    )
+    left = llm.Attachment(type="image/png", url="https://example.org/left.png")
+    right = llm.Attachment(type="image/png", url="https://example.org/right.png")
+    response = llm.get_model("gpt-5.6-luna").prompt(
+        messages=[llm.user("Left", ": ", left, "Right: ", right, "Which is wider?")],
+        stream=False,
+        key="test",
+    )
+    assert response.text() == "ok"
+    body = json.loads(httpx2_mock.get_requests()[-1].content)
+    assert body["input"][0]["content"] == [
+        {"type": "input_text", "text": "Left: "},
+        {"type": "input_image", "image_url": left.url},
+        {"type": "input_text", "text": "Right: "},
+        {"type": "input_image", "image_url": right.url},
+        {"type": "input_text", "text": "Which is wider?"},
+    ]
+
+
 def test_responses_input_translation():
     """Unit-test the message-to-input translator without hitting the API."""
     from llm.parts import (
