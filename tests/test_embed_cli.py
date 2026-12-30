@@ -1142,3 +1142,42 @@ def test_duplicate_content_embedded_only_once(db_factory, embed_demo):
     # Should have only embedded one more thing
     assert db["embeddings"].count == 4
     assert len(embed_demo.embedded_content) == 4
+
+
+def test_embed_multi_files_binary_error_includes_file_path(
+    tmp_path, monkeypatch, embed_demo
+):
+    sub = tmp_path / "photos"
+    sub.mkdir()
+    (sub / "good.png").write_bytes(TINY_PNG)
+    (sub / "broken.png").write_bytes(b"truncated")
+
+    def failing_embed_batch(items):
+        for item in items:
+            if item == b"truncated":
+                raise OSError("image file is truncated")
+            yield [1.0] + [0.0] * 15
+
+    monkeypatch.setattr(embed_demo, "batch_size", None)
+    monkeypatch.setattr(embed_demo, "embed_batch", failing_embed_batch)
+
+    db_path = tmp_path / "embeddings.db"
+    result = CliRunner().invoke(
+        cli,
+        [
+            "embed-multi",
+            "gallery",
+            "-d",
+            str(db_path),
+            "-m",
+            "embed-demo",
+            "--files",
+            str(tmp_path),
+            "**/*.png",
+            "--binary",
+        ],
+    )
+    assert result.exit_code != 0
+    assert isinstance(result.exception, OSError)
+    expected_rel = str(pathlib.Path("photos") / "broken.png")
+    assert result.exception.__notes__ == [f"While embedding item {expected_rel!r}"]

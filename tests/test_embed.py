@@ -518,3 +518,137 @@ def test_embed_multi_with_metadata_keeps_completed_batches_on_mismatch(db_factor
         collection.embed_multi_with_metadata(entries, batch_size=2)
     # First batch committed, mismatched second batch did not
     assert collection.count() == 2
+
+
+class FailingStreamingEmbeddingModel(llm.EmbeddingModel):
+    model_id = "failing-streaming"
+    supports_binary = True
+
+    def embed_batch(self, items, *, key=None):
+        for item in items:
+            if item == b"bad":
+                raise OSError("image file is truncated")
+            yield [1.0, 0.0]
+
+
+class FailingEagerBatchEmbeddingModel(llm.EmbeddingModel):
+    model_id = "failing-eager-batch"
+    supports_binary = True
+    batch_size = 15
+
+    def embed_batch(self, items, *, key=None):
+        materialized = list(items)
+        if b"bad" in materialized:
+            raise OSError("image file is truncated")
+        for _ in materialized:
+            yield [1.0, 0.0]
+
+
+class FailingBeforeReadEmbeddingModel(llm.EmbeddingModel):
+    model_id = "failing-before-read"
+
+    def embed_batch(self, items, *, key=None):
+        raise RuntimeError("authentication failed")
+        yield  # pragma: no cover
+
+
+def test_collection_embed_error_includes_item_id(db_factory):
+    collection = llm.Collection(
+        "test", db_factory(memory=True), model=FailingStreamingEmbeddingModel()
+    )
+    with pytest.raises(OSError, match="image file is truncated") as exc_info:
+        collection.embed("photos/broken.png", b"bad")
+    assert str(exc_info.value) == "image file is truncated"
+    assert exc_info.value.args == ("image file is truncated",)
+    assert exc_info.value.__notes__ == ["While embedding item 'photos/broken.png'"]
+
+
+def test_collection_embed_multi_streaming_error_pinpoints_item_id(db_factory):
+    collection = llm.Collection(
+        "test", db_factory(memory=True), model=FailingStreamingEmbeddingModel()
+    )
+    entries = [
+        ("good-1.png", b"ok1"),
+        ("good-2.png", b"ok2"),
+        ("broken.png", b"bad"),
+        ("after.png", b"ok3"),
+    ]
+    with pytest.raises(OSError, match="image file is truncated") as exc_info:
+        collection.embed_multi(entries)
+    assert str(exc_info.value) == "image file is truncated"
+    assert exc_info.value.__notes__ == ["While embedding item 'broken.png'"]
+
+
+def test_collection_embed_multi_eager_batch_error_lists_batch_ids(db_factory):
+    collection = llm.Collection(
+        "test", db_factory(memory=True), model=FailingEagerBatchEmbeddingModel()
+    )
+    # Pre-populate one unchanged item so we verify skipped items are excluded
+    collection.embed("existing.png", b"ok0")
+
+    entries = [
+        ("existing.png", b"ok0"),
+        ("a.png", b"ok1"),
+        ("b.png", b"bad"),
+        ("c.png", b"ok2"),
+    ]
+    with pytest.raises(OSError, match="image file is truncated") as exc_info:
+        collection.embed_multi(entries)
+    assert str(exc_info.value) == "image file is truncated"
+    assert exc_info.value.__notes__ == [
+        "While embedding batch of 3 items: 'a.png', 'b.png', 'c.png'"
+    ]
+
+
+def test_collection_embed_multi_eager_batch_size_one_pinpoints_item(db_factory):
+    collection = llm.Collection(
+        "test", db_factory(memory=True), model=FailingEagerBatchEmbeddingModel()
+    )
+    entries = [
+        ("a.png", b"ok1"),
+        ("b.png", b"bad"),
+        ("c.png", b"ok2"),
+    ]
+    with pytest.raises(OSError, match="image file is truncated") as exc_info:
+        collection.embed_multi(entries, batch_size=1)
+    assert str(exc_info.value) == "image file is truncated"
+    assert exc_info.value.__notes__ == ["While embedding item 'b.png'"]
+    # First item committed before the failing batch
+    assert collection.count() == 1
+
+
+def test_collection_embed_multi_large_batch_truncates_ids_in_note(db_factory):
+    collection = llm.Collection(
+        "test", db_factory(memory=True), model=FailingEagerBatchEmbeddingModel()
+    )
+    entries = [(f"item-{i}.png", b"bad" if i == 12 else b"ok") for i in range(15)]
+    with pytest.raises(OSError, match="image file is truncated") as exc_info:
+        collection.embed_multi(entries, batch_size=15)
+    assert str(exc_info.value) == "image file is truncated"
+    assert exc_info.value.__notes__ == [
+        "While embedding batch of 15 items: "
+        + ", ".join(f"'item-{i}.png'" for i in range(10))
+        + " (and 5 more)"
+    ]
+
+
+def test_collection_embed_multi_materialize_error_includes_item_id(db_factory):
+    collection = llm.Collection(
+        "test", db_factory(memory=True), model=TypedAttachmentEmbeddingModel()
+    )
+    entries = [
+        ("ok.png", llm.Attachment(type="image/png", content=b"png")),
+        ("missing.png", llm.Attachment(type="image/png")),
+    ]
+    with pytest.raises(ValueError, match="Attachment has no content") as exc_info:
+        collection.embed_multi(entries)
+    assert exc_info.value.__notes__ == ["While embedding item 'missing.png'"]
+
+
+def test_collection_embed_multi_pre_consumption_error_lists_filtered_batch(db_factory):
+    collection = llm.Collection(
+        "test", db_factory(memory=True), model=FailingBeforeReadEmbeddingModel()
+    )
+    with pytest.raises(RuntimeError, match="authentication failed") as exc_info:
+        collection.embed_multi([("1", "hello"), ("2", "world")])
+    assert exc_info.value.__notes__ == ["While embedding batch of 2 items: '1', '2'"]
