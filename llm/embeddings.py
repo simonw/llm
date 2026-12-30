@@ -141,6 +141,15 @@ class Collection:
             _id=value._id,
         )
 
+    @staticmethod
+    def _format_failed_ids(ids: list[str], limit: int = 10) -> str:
+        if len(ids) == 1:
+            return f"While embedding item {ids[0]!r}"
+        preview = ", ".join(repr(item_id) for item_id in ids[:limit])
+        if len(ids) > limit:
+            preview += f" (and {len(ids) - limit} more)"
+        return f"While embedding batch of {len(ids)} items: {preview}"
+
     def embed(
         self,
         id: str,
@@ -162,14 +171,18 @@ class Collection:
         """
         from llm import encode
 
-        value = self._materialize(value)
-        content_hash = self.content_hash(value)
-        if self.db["embeddings"].count_where(
-            "content_hash = ? and collection_id = ? and id = ?",
-            [content_hash, self.id, id],
-        ):
-            return
-        embedding = self.model().embed(value, key=key)
+        try:
+            value = self._materialize(value)
+            content_hash = self.content_hash(value)
+            if self.db["embeddings"].count_where(
+                "content_hash = ? and collection_id = ? and id = ?",
+                [content_hash, self.id, id],
+            ):
+                return
+            embedding = self.model().embed(value, key=key)
+        except Exception as ex:
+            ex.add_note(self._format_failed_ids([id]))
+            raise
         cast(Table, self.db["embeddings"]).insert(
             {
                 "collection_id": self.id,
@@ -238,14 +251,27 @@ class Collection:
         iterator = iter(entries)
         collection_id = self.id
         while True:
-            batch = [
-                (id, self._materialize(value), metadata)
-                for id, value, metadata in islice(iterator, batch_size)
-            ]
+            batch: list[tuple[str, str | bytes | Attachment, dict[str, Any] | None]] = (
+                []
+            )
+            for id, value, metadata in islice(iterator, batch_size):
+                try:
+                    materialized = self._materialize(value)
+                except Exception as ex:
+                    ex.add_note(self._format_failed_ids([id]))
+                    raise
+                batch.append((id, materialized, metadata))
             if not batch:
                 break
             # Calculate hashes first
-            items_and_hashes = [(item, self.content_hash(item[1])) for item in batch]
+            items_and_hashes = []
+            for item in batch:
+                try:
+                    content_hash = self.content_hash(item[1])
+                except Exception as ex:
+                    ex.add_note(self._format_failed_ids([item[0]]))
+                    raise
+                items_and_hashes.append((item, content_hash))
             # Skip only IDs whose own content is unchanged.
             existing_items = {
                 (row["id"], row["content_hash"])
@@ -263,9 +289,34 @@ class Collection:
                 for item, content_hash in items_and_hashes
                 if (item[0], content_hash) not in existing_items
             ]
-            embeddings = list(
-                self.model().embed_multi((item[1] for item in filtered_batch), key=key)
-            )
+            consumed = 0
+
+            def iter_batch_values(
+                items: list[
+                    tuple[str, str | bytes | Attachment, dict[str, Any] | None]
+                ],
+            ):
+                nonlocal consumed
+                for item in items:
+                    consumed += 1
+                    yield item[1]
+
+            embeddings: list[list[float]] = []
+            try:
+                embeddings.extend(
+                    self.model().embed_multi(iter_batch_values(filtered_batch), key=key)
+                )
+            except Exception as ex:
+                in_flight = filtered_batch[len(embeddings) : consumed]
+                failed_ids = [
+                    item[0]
+                    for item in (
+                        in_flight or filtered_batch[len(embeddings) :] or filtered_batch
+                    )
+                ]
+                if failed_ids:
+                    ex.add_note(self._format_failed_ids(failed_ids))
+                raise
             if len(embeddings) != len(filtered_batch):
                 raise ValueError(
                     f"Expected {len(filtered_batch)} embeddings, "
