@@ -79,6 +79,20 @@ collection = llm.Collection("entries", db, model=embedding_model)
 ```
 If the collection already exists in the database you can omit the `model` or `model_id` argument - the model ID will be read from the `collections` table.
 
+Collections use `float32` storage by default. If your model already returns dense integer vectors, you can opt into [one-byte storage](embeddings-storage) when creating a collection:
+
+```python
+codes = llm.Collection("codes", db, model=integer_model, dtype="int8")
+
+# The storage type is saved with the collection
+codes = llm.Collection("codes", db, create=False)
+assert codes.dtype == "int8"
+```
+
+Use `int8` for values from -128 to 127 or `uint8` for values from 0 to 255. This option does not configure the model or quantize its output. An explicit `dtype` must match the existing collection. To use a different storage type, create a new collection.
+
+When adding or querying by content, use the same model configuration that produced the stored vectors. If the model ID alone does not select that configuration, pass the configured `model` again when reopening the collection.
+
 To embed a single string and store it in the collection, use the `embed()` method:
 
 ```python
@@ -144,6 +158,7 @@ A collection instance has the following properties and methods:
 - `id` - the integer ID of the collection in the database
 - `name` - the string name of the collection (unique in the database)
 - `model_id` - the string ID of the embedding model used for this collection
+- `dtype` - the storage type of the embeddings (`float32`, `int8` or `uint8`)
 - `model()` - returns the `EmbeddingModel` instance, based on that `model_id`
 - `count()` - returns the integer number of items in the collection
 - `embed(id: str, value: str | bytes | Attachment, metadata: dict[str, Any] | None = None, store: bool = False, *, key: str | None = None)` - embeds the given value and stores it in the collection under the given ID. Can optionally include metadata (stored as JSON), store the text or binary content itself in the database table and pass an API key or stored key alias.
@@ -219,7 +234,7 @@ CREATE TABLE "collections" (
    "id" INTEGER PRIMARY KEY,
    "name" TEXT,
    "model" TEXT
-)
+, "dtype" TEXT NOT NULL DEFAULT 'float32')
 CREATE TABLE "embeddings" (
    "collection_id" INTEGER REFERENCES "collections"("id"),
    "id" TEXT,

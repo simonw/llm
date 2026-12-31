@@ -486,12 +486,27 @@ def remove_alias(alias):
     path.write_text(json.dumps(current, indent=4) + "\n")
 
 
-def encode(values):
-    return struct.pack("<" + "f" * len(values), *values)
+_EMBEDDING_FORMATS = {"float32": "f", "int8": "b", "uint8": "B"}
 
 
-def decode(binary):
-    return struct.unpack("<" + "f" * (len(binary) // 4), binary)
+def _embedding_format(dtype: str) -> str:
+    try:
+        return _EMBEDDING_FORMATS[dtype]
+    except KeyError:
+        raise ValueError(f"Unsupported embedding dtype: {dtype!r}") from None
+
+
+def encode(values, *, dtype: str = "float32"):
+    """Pack an embedding without converting floats to integers."""
+    code = _embedding_format(dtype)
+    return struct.pack(f"<{len(values)}{code}", *values)
+
+
+def decode(binary, *, dtype: str = "float32"):
+    """Unpack an embedding using the same dtype used to encode it."""
+    code = _embedding_format(dtype)
+    width = struct.calcsize("<" + code)
+    return struct.unpack(f"<{len(binary) // width}{code}", binary)
 
 
 def cosine_similarity(a, b):

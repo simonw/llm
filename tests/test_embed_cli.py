@@ -128,7 +128,9 @@ def test_embed_store(db_factory, user_path, metadata, metadata_error):
     # Check the contents
     db = db_factory(str(embeddings_db))
     rows = list(db["collections"].rows)
-    assert rows == [{"id": 1, "name": "items", "model": "embed-demo"}]
+    assert rows == [
+        {"id": 1, "name": "items", "model": "embed-demo", "dtype": "float32"}
+    ]
     expected_metadata = None
     if metadata and not metadata_error:
         expected_metadata = metadata
@@ -356,6 +358,18 @@ def test_similar_by_id_cli(user_path_with_embeddings):
         "content": "goodbye world",
         "metadata": None,
     }
+
+
+def test_similar_integer_collection_cli(db_factory, user_path):
+    db = db_factory(str(user_path / "embeddings.db"))
+    collection = Collection("compact", db, model_id="embed-demo", dtype="int8")
+    collection.embed("1", "abc defg", store=True)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli, ["similar", "compact", "-c", "a"], catch_exceptions=False
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output)["score"] == pytest.approx(0.6)
 
 
 @pytest.mark.parametrize("option", ("-p", "--plain"))
