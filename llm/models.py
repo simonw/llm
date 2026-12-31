@@ -1924,11 +1924,21 @@ class Response(_BaseResponse):
         if not self._done:
             self.done_callbacks.append(callback)
         else:
-            callback(self)
+            self._run_done_callback(callback)
 
     def _on_done(self):
         for callback in self.done_callbacks:
-            callback(self)
+            self._run_done_callback(callback)
+
+    def _run_done_callback(self, callback):
+        result = callback(self)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):
+                result.close()
+            raise TypeError(
+                "Cannot use an async callback with a synchronous response. "
+                "Use an async model or a synchronous callback."
+            )
 
     def __str__(self) -> str:
         return self.text()
