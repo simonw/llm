@@ -385,7 +385,7 @@ class Collection:
 
         matches = list(
             self.db["embeddings"].rows_where(
-                "collection_id = ? and id = ?", (self.id, id)
+                "collection_id = ? and id = ?", (self.id, id), select="embedding"
             )
         )
         if not matches:
