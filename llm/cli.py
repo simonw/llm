@@ -2154,6 +2154,7 @@ def logs_list(
             click.echo(f"\n### {title}\n\n{content}")
 
         current_system = None
+        previous_model = None
         should_show_conversation = True
         seen_tool_hashes = set()
         for row in rows:
@@ -2220,6 +2221,7 @@ def logs_list(
                 click.echo(yaml.dump([obj], sort_keys=False).strip())
                 continue
             # Not short, output Markdown
+            model_pair = (row["model"], row["resolved_model"])
             click.echo(
                 "# {}{}\n{}".format(
                     row["datetime_utc"].split(".")[0],
@@ -2241,12 +2243,13 @@ def logs_list(
                                 ),
                             )
                         )
-                        if should_show_conversation
+                        if should_show_conversation or model_pair != previous_model
                         else ""
                     ),
                 )
             )
-            # In conversation log mode only show it for the first one
+            previous_model = model_pair
+            # Only the first turn needs the conversation ID.
             if conversation_id:
                 should_show_conversation = False
             click.echo("## Prompt\n\n{}".format(row["prompt"] or "-- none --"))

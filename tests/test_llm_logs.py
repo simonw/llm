@@ -1585,6 +1585,26 @@ def test_logs_resolved_model(logs_db, mock_model, async_mock_model, async_):
     assert "Model: **mock** (resolved: **resolved-mock**)" in result3.output
 
 
+def test_conversation_logs_show_model_changes(mock_model):
+    runner = CliRunner()
+    assert runner.invoke(cli, ["-m", "echo", "first"]).exit_code == 0
+    for prompt, resolved in [("second", None), ("third", "v2"), ("fourth", "v2")]:
+        mock_model.resolved_model_name = resolved
+        mock_model.enqueue(["answer"])
+        assert runner.invoke(cli, ["-c", "-m", "mock", prompt]).exit_code == 0
+
+    result = runner.invoke(cli, ["logs", "-c"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert result.output.count("conversation: ") == 1
+    assert [
+        line for line in result.output.splitlines() if line.startswith("Model: ")
+    ] == [
+        "Model: **echo**",
+        "Model: **mock**",
+        "Model: **mock** (resolved: **v2**)",
+    ]
+
+
 # ---- Reasoning persistence and markdown rendering -----------------
 
 
