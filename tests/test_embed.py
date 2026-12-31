@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from unittest.mock import ANY
 
 import pytest
@@ -264,6 +265,18 @@ def test_similar_by_id(collection):
     assert results == [
         Entry(id="2", score=pytest.approx(0.9863939238321437)),
     ]
+
+
+@pytest.mark.parametrize("binary", (False, True))
+def test_similar_by_id_does_not_load_stored_content(collection, binary):
+    content = "hello world " * 8192
+    collection.embed("source", content.encode() if binary else content, store=True)
+
+    # The vector fits under this limit, but the original text or blob does not.
+    collection.db.conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 65536)
+    results = collection.similar_by_id("source")
+
+    assert [entry.id for entry in results] == ["1", "2"]
 
 
 @pytest.mark.parametrize(
