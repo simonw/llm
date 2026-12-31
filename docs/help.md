@@ -425,6 +425,7 @@ Options:
   --async           List async models
   --schemas         List models that support schemas
   --tools           List models that support tools
+  --local           List only models that do not require an API key
   --json            Output as JSON
   -q, --query TEXT  Search for models matching these strings
   -m, --model TEXT  Specific model IDs
