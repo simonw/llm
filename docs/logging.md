@@ -658,6 +658,29 @@ order by last_used desc
 limit 10;
 ```
 
+#### Exporting token counts without prompts
+
+To compare prices for text requests without exporting prompts or responses, use the `sqlite3` CLI to write one CSV row per turn. This example uses the OpenAI Responses API token details recorded for `gpt-5.4-mini`. It keeps explicit cache misses (`0`) and skips turns without an input, output or cache read count.
+
+```bash
+sqlite3 -readonly -csv -header "$(llm logs path)" <<'SQL' > usage.csv
+select
+  row_number() over (order by id) as request_id,
+  model, input_tokens, output_tokens,
+  json_extract(token_details, '$.input_tokens_details.cached_tokens') as cached_tokens,
+  json_extract(token_details, '$.input_tokens_details.cache_write_tokens') as cache_write_tokens
+from turns
+where model = 'gpt-5.4-mini'
+  and input_tokens is not null and output_tokens is not null
+  and json_type(token_details, '$.input_tokens_details.cached_tokens') = 'integer'
+  and input_tokens + output_tokens > 0;
+SQL
+```
+
+The request numbers are local to this export. The input total already includes cached tokens. For example, a turn with 100 input tokens and 40 cached tokens has 60 uncached input tokens. The output total includes reasoning tokens. Other plugins can use different conventions for `token_details`.
+
+For text-only logs, [reduce-ai-costs](https://github.com/cheaper-inference/reduce-ai-costs) can compare current list prices with Cheaper Inference's rates. Run `reduce-ai-costs --usage usage.csv --format openai` in a directory containing just the export because it also scans the working directory. It fetches a public price catalog by default, or you can pass `--catalog FILE` to work offline. The estimate excludes charges such as tool fees.
+
 (logging-message-store-python)=
 
 ### Logging from Python
