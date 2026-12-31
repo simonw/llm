@@ -182,3 +182,29 @@ def test_execute_tool_calls_uses_conversation_callbacks(async_):
         "Cancelled: blocked by policy",
         "read readme.md",
     ]
+
+
+def test_sync_chain_rejects_async_callback_before_tools():
+    executed = []
+
+    def lookup():
+        executed.append("lookup")
+        return "found"
+
+    async def save(response):
+        await asyncio.sleep(0)
+
+    chain = llm.get_model("echo").chain(
+        '{"tool_calls": [{"name": "lookup", "arguments": {}}]}', tools=[lookup]
+    )
+    chain.on_response(save)
+    with pytest.raises(TypeError, match="async callback"):
+        chain.text()
+    assert executed == []
+
+
+def test_completed_sync_response_rejects_callback_returning_coroutine():
+    response = llm.get_model("echo").prompt("hello")
+    response.text()
+    with pytest.raises(TypeError, match="async callback"):
+        response.on_done(lambda response: asyncio.sleep(0))
