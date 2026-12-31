@@ -399,6 +399,16 @@ class Toolbox:
             return fn
 
         if isinstance(tool_or_function, Tool):
+            implementation = tool_or_function.implementation
+            if (
+                pass_self
+                and implementation is not None
+                and _get_instance(implementation) is None
+            ):
+                # A tool definition can be shared by multiple toolbox instances.
+                tool_or_function = dataclasses.replace(
+                    tool_or_function, implementation=MethodType(implementation, self)
+                )
             self._extra_tools.append(tool_or_function)
         elif callable(tool_or_function):
             self._extra_tools.append(Tool.function(_upgrade(tool_or_function)))

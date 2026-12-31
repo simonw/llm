@@ -414,6 +414,8 @@ def my_function(self, arg1: str, arg2: int) -> str:
 
 toolbox.add_tool(my_function, pass_self=True)
 ```
+You can also pass `toolbox.add_tool(llm.Tool.function(my_function, name="custom_name"), pass_self=True)`. This binds the implementation to the toolbox without modifying the original tool. Already-bound methods keep their existing instance.
+
 Without `pass_self=True` the function will be called with only its declared arguments, with no `self` parameter.
 
 If your toolbox needs to run an additional command to figure out what it should register using `.add_tool()` you can implement a `prepare()` method on your toolbox class. This will be called once automatically when the toolbox is first used.
