@@ -656,6 +656,56 @@ def test_toolbox_add_tool_with_pass_self():
     assert '"output": "doghot"' in output
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_", [False, True])
+async def test_toolbox_pass_self_with_named_tool(async_):
+    class Catalog(llm.Toolbox):
+        def __init__(self, prefix):
+            self.prefix = prefix
+
+    def lookup(self, key: str):
+        return self.prefix + key
+
+    tool = llm.Tool.function(lookup, name="find_product", description="Look up a key")
+    catalogs = [Catalog("a:"), Catalog("b:")]
+    for catalog in catalogs:
+        catalog.add_tool(tool, pass_self=True)
+
+    model = (llm.get_async_model if async_ else llm.get_model)("echo")
+    for catalog in catalogs:
+        (registered,) = catalog.tools()
+        assert registered.hash() == tool.hash()
+        response = model.prompt("", tools=[catalog])
+        result = response.execute_tool_call(
+            llm.ToolCall(name="find_product", arguments={"key": "42"})
+        )
+        if async_:
+            result = await result
+        assert result.output == catalog.prefix + "42"
+        assert result.instance is catalog
+    assert tool.implementation is lookup
+
+
+def test_toolbox_preserves_existing_tool_bindings():
+    class Tools(llm.Toolbox):
+        pass
+
+    def lookup(self):
+        return self
+
+    owner = Tools()
+    bound = llm.Tool.function(lookup.__get__(owner))
+    unbound = llm.Tool.function(lookup)
+    placeholder = llm.Tool(name="placeholder")
+    tools = Tools()
+    tools.add_tool(bound, pass_self=True)
+    tools.add_tool(unbound)
+    tools.add_tool(placeholder, pass_self=True)
+    assert list(tools.tools()) == [bound, unbound, placeholder]
+    assert bound.implementation() is owner
+    assert unbound.implementation is lookup
+
+
 @pytest.mark.vcr
 def test_conversation_with_tools(vcr):
     import llm
