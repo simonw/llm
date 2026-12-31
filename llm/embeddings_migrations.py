@@ -103,3 +103,8 @@ def m006_add_content_type(db):
             "content_type",
         )
     )
+
+
+@embeddings_migrations()
+def m007_add_collection_dtype(db):
+    db["collections"].add_column("dtype", str, not_null_default="float32")

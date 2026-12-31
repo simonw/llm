@@ -1,6 +1,8 @@
 import json
+import struct
 from unittest.mock import ANY
 
+import numpy as np
 import pytest
 
 import llm
@@ -28,6 +30,57 @@ class TypedAttachmentEmbeddingModel(llm.EmbeddingModel):
 def test_demo_plugin():
     model = llm.get_embedding_model("embed-demo")
     assert model.embed("hello world") == [5, 5] + [0] * 14
+
+
+@pytest.mark.parametrize(
+    "dtype,first,last,last_score",
+    [
+        ("int8", 127, [-128, 0, 0, 0], -1),
+        ("uint8", 255, [0, 255, 0, 0], 0),
+    ],
+)
+def test_integer_collection(db_factory, tmp_path, dtype, first, last, last_score):
+    vectors = {"a": [first, 0, 0, 0], "b": [3, 4, 0, 0], "c": last}
+
+    class IntegerModel(llm.EmbeddingModel):
+        model_id = "integer"
+
+        def embed_batch(self, items):
+            for item in items:
+                yield vectors[item]
+
+    path = str(tmp_path / "vectors.db")
+    db = db_factory(path)
+    collection = llm.Collection("items", db, model=IntegerModel(), dtype=dtype)
+    collection.embed("a", "a")
+    collection.embed_multi([("b", "b"), ("c", "c")])
+    for row in db["embeddings"].rows:
+        assert row["embedding"] == bytes(x % 256 for x in vectors[row["id"]])
+
+    reopened = llm.Collection("items", db_factory(path), create=False)
+    assert reopened.dtype == dtype
+    matches = reopened.similar_by_id("a")
+    assert [match.id for match in matches] == ["b", "c"]
+    assert [match.score for match in matches] == pytest.approx([0.6, last_score])
+    assert reopened.similar_by_vector(vectors["b"])[0].id == "b"
+    # A plugin can return fixed-width integers that overflow when squared.
+    query = list(np.array(vectors["a"], dtype=dtype))
+    assert reopened.similar_by_vector(query)[0].score == pytest.approx(1.0)
+
+
+def test_collection_dtype_validation(db_factory):
+    db = db_factory(memory=True)
+    with pytest.raises(ValueError, match="Unsupported embedding dtype"):
+        llm.Collection("items", db, model_id="embed-demo", dtype="binary")
+    collection = llm.Collection("items", db, model_id="embed-demo", dtype="int8")
+    with pytest.raises(ValueError, match="dtype"):
+        llm.Collection("items", db, dtype="float32")
+    with pytest.raises(struct.error):
+        collection.embed_multi([("a", "short"), ("b", "x" * 128)])
+    assert collection.count() == 0
+    db["collections"].update(collection.id, {"dtype": "unknown"})
+    with pytest.raises(ValueError, match="Unsupported embedding dtype"):
+        llm.Collection("items", db)
 
 
 def test_embed_key(embed_key_demo):

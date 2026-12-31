@@ -34,6 +34,7 @@ class Collection:
         model: EmbeddingModel | None = None,
         model_id: str | None = None,
         create: bool = True,
+        dtype: str | None = None,
     ) -> None:
         """
         A collection of embeddings
@@ -49,6 +50,8 @@ class Collection:
             model (llm.models.EmbeddingModel, optional): Embedding model to use
             model_id (str, optional): Alternatively, ID of the embedding model to use
             create (bool, optional): Whether to create the collection if it does not exist
+            dtype (str, optional): Storage type (float32, int8 or uint8). Defaults to
+                float32 for new collections or the stored type for existing collections.
         """
         import llm
 
@@ -56,6 +59,8 @@ class Collection:
         self.name = name
         self._model = model
 
+        if dtype is not None:
+            llm._embedding_format(dtype)
         embeddings_migrations.apply(self.db)
 
         rows = list(self.db["collections"].rows_where("name = ?", [self.name]))
@@ -63,6 +68,12 @@ class Collection:
             row = rows[0]
             self.id = row["id"]
             self.model_id = row["model"]
+            self._dtype: str = row["dtype"]
+            llm._embedding_format(self._dtype)
+            if dtype is not None and dtype != self._dtype:
+                raise ValueError(
+                    f"Collection {name!r} has dtype {self._dtype!r}, requested {dtype!r}"
+                )
             if self._model is not None and self._model.model_id != self.model_id:
                 self._model = None
         else:
@@ -78,18 +89,25 @@ class Collection:
                     model = llm.get_embedding_model(model_id)
                     self._model = model
                 model_id = cast(EmbeddingModel, model).model_id
+                self._dtype = "float32" if dtype is None else dtype
                 self.id = (
                     cast(Table, self.db["collections"])
                     .insert(
                         {
                             "name": self.name,
                             "model": model_id,
+                            "dtype": self._dtype,
                         }
                     )
                     .last_pk
                 )
             else:
                 raise self.DoesNotExist(f"Collection '{name}' does not exist")
+
+    @property
+    def dtype(self) -> str:
+        """Storage type shared by all embeddings in this collection."""
+        return self._dtype
 
     def model(self) -> EmbeddingModel:
         "Return the embedding model used by this collection"
@@ -174,7 +192,7 @@ class Collection:
             {
                 "collection_id": self.id,
                 "id": id,
-                "embedding": encode(embedding),
+                "embedding": encode(embedding, dtype=self.dtype),
                 "content": value if (store and isinstance(value, str)) else None,
                 "content_blob": (
                     value.content_bytes()
@@ -277,7 +295,7 @@ class Collection:
                         {
                             "collection_id": collection_id,
                             "id": id,
-                            "embedding": llm.encode(embedding),
+                            "embedding": llm.encode(embedding, dtype=self.dtype),
                             "content": (
                                 value if (store and isinstance(value, str)) else None
                             ),
@@ -327,8 +345,13 @@ class Collection:
         """
         import llm
 
+        dtype = self.dtype
+        if dtype != "float32":
+            # Promote fixed-width query scalars once, before cosine multiplication.
+            vector = [float(value) for value in vector]
+
         def distance_score(other_encoded):
-            other_vector = llm.decode(other_encoded)
+            other_vector = llm.decode(other_encoded, dtype=dtype)
             return llm.cosine_similarity(other_vector, vector)
 
         self.db.register_function(distance_score, replace=True)
@@ -391,7 +414,7 @@ class Collection:
         if not matches:
             raise self.DoesNotExist("ID not found")
         embedding = matches[0]["embedding"]
-        comparison_vector = llm.decode(embedding)
+        comparison_vector = llm.decode(embedding, dtype=self.dtype)
         return self.similar_by_vector(
             comparison_vector, number, skip_id=id, prefix=prefix
         )

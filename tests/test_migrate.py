@@ -109,7 +109,12 @@ def test_migrations_with_legacy_alter_table(db_factory):
 def test_migrations_for_embeddings(db_factory):
     db = db_factory(memory=True)
     embeddings_migrations.apply(db)
-    assert db["collections"].columns_dict == {"id": int, "name": str, "model": str}
+    assert db["collections"].columns_dict == {
+        "id": int,
+        "name": str,
+        "model": str,
+        "dtype": str,
+    }
     assert db["embeddings"].columns_dict == {
         "collection_id": int,
         "id": str,
@@ -123,6 +128,19 @@ def test_migrations_for_embeddings(db_factory):
     }
     assert db["embeddings"].foreign_keys[0].column == "collection_id"
     assert db["embeddings"].foreign_keys[0].other_table == "collections"
+
+
+def test_existing_collection_defaults_to_float32(db_factory):
+    db = db_factory(memory=True)
+    embeddings_migrations.apply(db, stop_before="m007_add_collection_dtype")
+    db["collections"].insert({"id": 1, "name": "old", "model": "embed-demo"})
+    # Original little-endian float32 encoding of [3, 4]
+    raw = b"\x00\x00@@\x00\x00\x80@"
+    db["embeddings"].insert({"collection_id": 1, "id": "a", "embedding": raw})
+    collection = llm.Collection("old", db, create=False)
+    assert collection.dtype == "float32"
+    assert next(db["embeddings"].rows)["embedding"] == raw
+    assert collection.similar_by_vector([1, 0])[0].score == 0.6
 
 
 def test_backfill_content_hash(db_factory):
