@@ -211,6 +211,24 @@ def test_fragment_absolute_path(user_path, tmp_path):
     }
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["prompt", "-m", "echo", "-f"],
+        ["prompt", "-m", "echo", "--system-fragment"],
+        ["fragments", "show"],
+        ["fragments", "set", "directory"],
+    ],
+)
+def test_fragment_directory_reports_read_error(user_path, tmp_path, args):
+    result = CliRunner().invoke(cli, [*args, str(tmp_path)], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert (
+        result.output
+        == f"Error: Fragment '{tmp_path}' is a directory. Expected a file.\n"
+    )
+
+
 @mock.patch.dict(os.environ, {"OPENAI_API_KEY": "X"})
 def test_fragment_url_user_agent(mocked_openai_chat, user_path):
     mocked_openai_chat.add_response(
