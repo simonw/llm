@@ -18,7 +18,7 @@ To run a prompt through one of the models from GPT4All specify it using `-m/--mo
 ```bash
 llm -m orca-mini-3b-gguf2-q4_0 'What is the capital of France?'
 ```
-The model will be downloaded and cached the first time you use it.
+The model will be downloaded and cached the first time you use it. If you need to prepare the plugin and model for an offline machine, see {ref}`installing-plugins-offline`.
 
 Check the {ref}`plugin directory <plugin-directory>` for the latest list of available plugins for other models.
 
