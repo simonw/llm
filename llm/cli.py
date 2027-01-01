@@ -304,6 +304,10 @@ def resolve_fragments(
             else:
                 # Now try path
                 path = pathlib.Path(fragment)
+                if path.is_dir():
+                    raise FragmentNotFound(
+                        f"Fragment '{fragment}' is a directory. Expected a file."
+                    )
                 if path.exists():
                     resolved.append(
                         Fragment(_read_text_file(path), str(path.resolve()))
