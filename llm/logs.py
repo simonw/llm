@@ -563,7 +563,7 @@ class LogStore:
                             self.db,
                             instance_name,
                             tool.plugin,
-                            json.dumps(config),
+                            json.dumps(config, default=str),
                         )
                         if config is not None
                         else None
@@ -613,7 +613,7 @@ class LogStore:
                             ),
                             None,
                         ),
-                        json.dumps(config),
+                        json.dumps(config, default=str),
                     ),
                 },
                 replace=True,

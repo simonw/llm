@@ -8,6 +8,7 @@ history from a stateless client both write only what is new.
 
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 import sqlite_utils
@@ -907,6 +908,94 @@ class TestLibraryLogging:
                     on tool_instances.id = tool_instantiations.instance_id
                 """))
         assert arguments == ['{"path": "/tmp/one"}', '{"path": "/tmp/two"}']
+
+    def test_log_to_db_serializes_non_json_toolbox_config_in_turn_tools(
+        self, store, mock_model
+    ):
+        class Notes(llm.Toolbox):
+            def __init__(self, root: Path, client: object):
+                self.root = root
+                self.client = client
+
+            def read(self) -> str:
+                "Read the notes"
+                return "hi"
+
+        class Handle:
+            def __str__(self) -> str:
+                return "handle-1"
+
+        root = Path("/tmp/notes")
+        mock_model.enqueue(["ok"])
+        response = mock_model.prompt("ask", tools=[Notes(root, Handle())])
+        response.text()
+        response.log_to_db(store.db)
+
+        instance = next(iter(store.db["tool_instances"].rows))
+        assert instance["name"] == "Notes"
+        assert json.loads(instance["arguments"]) == {
+            "root": str(root),
+            "client": "handle-1",
+        }
+
+    def test_log_to_db_serializes_non_json_toolbox_config_in_tool_instantiations(
+        self, store, mock_model
+    ):
+        class Notes(llm.Toolbox):
+            def __init__(self, root: Path):
+                self.root = root
+
+            def read(self) -> str:
+                "Read the notes"
+                return "hi"
+
+        root = Path("/tmp/notes")
+        mock_model.enqueue(["ok"])
+        response = mock_model.prompt(
+            "next",
+            tool_results=[
+                llm.ToolResult(
+                    name="Notes_read",
+                    output="hello",
+                    tool_call_id="tc_path",
+                    instance=Notes(root),
+                )
+            ],
+        )
+        response.text()
+        response.log_to_db(store.db)
+
+        link = next(iter(store.db["tool_instantiations"].rows))
+        instance = store.db["tool_instances"].get(link["instance_id"])
+        assert instance["name"] == "Notes"
+        assert json.loads(instance["arguments"]) == {"root": str(root)}
+
+    def test_log_to_db_serializes_non_json_server_side_tool_config(self, store):
+        class CustomServerTool(llm.ServerSideTool):
+            name = "custom_server"
+
+            def __init__(self, root: Path):
+                self.root = root
+
+            def tool_spec(self, model) -> dict:
+                return {"type": "custom_server"}
+
+        class ServerToolModel(llm.Model):
+            model_id = "server-tool-test"
+            supports_tools = True
+            supported_server_side_tools = (CustomServerTool,)
+
+            def execute(self, prompt, stream, response, conversation):
+                yield "ok"
+
+        root = Path("/tmp/server")
+        response = ServerToolModel().prompt("ask", tools=[CustomServerTool(root)])
+        response.text()
+        response.log_to_db(store.db)
+
+        instance = next(iter(store.db["tool_instances"].rows))
+        assert instance["name"] == "CustomServerTool"
+        assert json.loads(instance["arguments"]) == {"root": str(root)}
 
     def test_successive_library_turns_extend_the_thread(self, store, mock_model):
         conversation = mock_model.conversation()
