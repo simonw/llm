@@ -1,6 +1,7 @@
 import importlib
 import os
 import sys
+import threading
 from importlib import metadata
 
 import pluggy
@@ -18,13 +19,20 @@ pm.add_hookspecs(hookspecs)
 LLM_LOAD_PLUGINS = os.environ.get("LLM_LOAD_PLUGINS", None)
 
 _loaded = False
+_load_lock = threading.RLock()
 
 
 def load_plugins():
     global _loaded
-    if _loaded:
-        return
-    _loaded = True
+    with _load_lock:
+        if _loaded:
+            return
+        # Set this first so plugins that call back into llm do not recurse
+        _loaded = True
+        _load_plugins()
+
+
+def _load_plugins():
     if not hasattr(sys, "_called_from_test") and LLM_LOAD_PLUGINS is None:
         # Only load plugins if not running tests
         pm.load_setuptools_entrypoints("llm")

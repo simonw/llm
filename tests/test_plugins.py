@@ -3,9 +3,12 @@ import inspect
 import json
 import pathlib
 import re
+import threading
+import types
 from unittest.mock import ANY
 
 import click
+import pluggy
 import pytest
 from click.testing import CliRunner
 
@@ -1223,3 +1226,43 @@ def tool_activity_rows(db):
             }
         )
     return out
+
+
+def test_load_plugins_second_thread_waits(monkeypatch):
+    # https://github.com/simonw/llm/issues/1182
+    loading = threading.Event()
+    finish_loading = threading.Event()
+
+    def slow_import_module(name):
+        # A plugin may call back into llm while it is being imported
+        plugins.load_plugins()
+        loading.set()
+        finish_loading.wait(5)
+        return types.ModuleType(name)
+
+    pm = pluggy.PluginManager("llm")
+    monkeypatch.setattr(plugins, "pm", pm)
+    monkeypatch.setattr(plugins, "_loaded", False)
+    monkeypatch.setattr(plugins, "LLM_LOAD_PLUGINS", "")
+    monkeypatch.setattr(plugins, "DEFAULT_PLUGINS", ("slow_plugin",))
+    monkeypatch.setattr(
+        plugins, "importlib", types.SimpleNamespace(import_module=slow_import_module)
+    )
+
+    plugin_was_ready = []
+
+    def second_caller():
+        plugins.load_plugins()
+        plugin_was_ready.append(pm.has_plugin("slow_plugin"))
+
+    first = threading.Thread(target=plugins.load_plugins, daemon=True)
+    second = threading.Thread(target=second_caller, daemon=True)
+    first.start()
+    assert loading.wait(5)
+    second.start()
+    second.join(0.2)
+    finish_loading.set()
+    first.join(5)
+    second.join(5)
+
+    assert plugin_was_ready == [True]
