@@ -2124,7 +2124,7 @@ def logs_list(
                     "- **{}**: `{}`  \n{}{}{}".format(
                         tool_result["name"],
                         tool_result["tool_call_id"],
-                        _fenced_block(tool_result["output"]),
+                        _fenced_block(_format_tool_output(tool_result["output"])),
                         (
                             "  \n    **Error**: {}\n".format(tool_result["exception"])
                             if tool_result["exception"]
@@ -2157,6 +2157,10 @@ def logs_list(
         should_show_conversation = True
         seen_tool_hashes = set()
         for row in rows:
+            # annotate_log_rows removes the *_json keys under -t
+            options = row.get("options_json")
+            if options and isinstance(options, str):
+                options = json.loads(options)
             if short:
                 system = truncate_string(
                     row["system"] or "", 120, normalize_whitespace=True
@@ -2172,6 +2176,8 @@ def logs_list(
                     "duration_ms": row["duration_ms"],
                     "conversation": cid,
                 }
+                if options:
+                    obj["options"] = options
                 if row["tool_calls"]:
                     obj["tool_calls"] = [
                         "{}({})".format(
@@ -2245,16 +2251,11 @@ def logs_list(
                 should_show_conversation = False
             click.echo("## Prompt\n\n{}".format(row["prompt"] or "-- none --"))
             _display_fragments(row["prompt_fragments"], "Prompt fragments")
-            # .get(): annotate_log_rows removes the *_json keys under -t
-            if row.get("options_json"):
-                options = row["options_json"]
-                if isinstance(options, str):
-                    options = json.loads(options)
-                if options:
-                    options_text = "\n".join(
-                        f"- {key}: {value}" for key, value in options.items()
-                    )
-                    click.echo(f"\n## Options\n\n{options_text}")
+            if options:
+                options_text = "\n".join(
+                    f"- {key}: {value}" for key, value in options.items()
+                )
+                click.echo(f"\n## Options\n\n{options_text}")
             if row["system"] != current_system:
                 if row["system"] is not None:
                     click.echo("\n## System\n\n{}".format(row["system"]))
@@ -2581,8 +2582,8 @@ def models_default(model):
     try:
         model = get_model(model)
         set_default_model(model.model_id)
-    except KeyError:
-        raise click.ClickException(f"Unknown model: {model}")
+    except UnknownModelError as ex:
+        raise click.ClickException(ex.args[0])
 
 
 @cli.group(
@@ -4483,6 +4484,13 @@ def _tools_from_code(code_or_path: str) -> list[Tool]:
     return tools
 
 
+def _format_tool_output(output: str) -> str:
+    try:
+        return json.dumps(json.loads(output), indent=2)
+    except (ValueError, RecursionError):
+        return output
+
+
 def _debug_tool_call(_, tool_call, tool_result):
     click.echo(
         click.style(
@@ -4492,18 +4500,13 @@ def _debug_tool_call(_, tool_call, tool_result):
         ),
         err=True,
     )
-    output = ""
     attachments = ""
     if tool_result.attachments:
         attachments += "\nAttachments:\n"
         for attachment in tool_result.attachments:
             attachments += f"  {attachment!r}\n"
 
-    try:
-        output = json.dumps(json.loads(tool_result.output), indent=2)
-    except ValueError:
-        output = tool_result.output
-    output += attachments
+    output = _format_tool_output(tool_result.output) + attachments
     click.echo(
         click.style(
             textwrap.indent(output, "  ") + ("\n" if not tool_result.exception else ""),

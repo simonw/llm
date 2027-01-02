@@ -202,6 +202,7 @@ For everything else, see [the llm tag](https://simonwillison.net/tags/llm/) on m
   * [Fast mode and service tiers](https://llm.datasette.io/en/stable/openai-models.html#fast-mode-and-service-tiers)
   * [OpenAI embedding models](https://llm.datasette.io/en/stable/openai-models.html#openai-embedding-models)
   * [OpenAI completion models](https://llm.datasette.io/en/stable/openai-models.html#openai-completion-models)
+  * [Retired OpenAI models](https://llm.datasette.io/en/stable/openai-models.html#retired-openai-models)
   * [Adding more OpenAI models](https://llm.datasette.io/en/stable/openai-models.html#adding-more-openai-models)
 * [Other models](https://llm.datasette.io/en/stable/other-models.html)
   * [Installing and using a local model](https://llm.datasette.io/en/stable/other-models.html#installing-and-using-a-local-model)

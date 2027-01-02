@@ -11,7 +11,7 @@ import yaml
 from click.testing import CliRunner
 from ulid import ULID
 
-from llm import Fragment, ToolCall, user
+from llm import Fragment, ToolCall, ToolResult, user
 from llm.cli import cli
 from llm.migrations import migrate
 from llm.parts import StreamEvent
@@ -137,14 +137,13 @@ def test_logs_text(log_path, usage):
     assert output == expected
 
 
-def test_logs_text_with_options(db_factory, user_path):
-    """Test that ## Options section appears when options_json is set"""
+def test_logs_with_options(db_factory, user_path):
     log_path = str(user_path / "logs_with_options.db")
     db = db_factory(log_path)
     migrate(db)
     start = datetime.datetime.now(datetime.timezone.utc)
 
-    # Create response with options
+    options = {"thinking_level": "high", "media_resolution": "low", "temperature": 0}
     db["responses"].insert(
         {
             "id": str(monotonic_ulid()).lower(),
@@ -156,9 +155,7 @@ def test_logs_text_with_options(db_factory, user_path):
             "conversation_id": "abc123",
             "input_tokens": 2,
             "output_tokens": 5,
-            "options_json": json.dumps(
-                {"thinking_level": "high", "media_resolution": "low"}
-            ),
+            "options_json": json.dumps(options),
         }
     )
 
@@ -171,6 +168,10 @@ def test_logs_text_with_options(db_factory, user_path):
     assert "## Options\n\n" in output
     assert "- thinking_level: high" in output
     assert "- media_resolution: low" in output
+
+    result = runner.invoke(cli, ["logs", "-s", "-p", log_path], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert yaml.safe_load(result.output)[0]["options"] == options
 
 
 def test_logs_token_usage_details_are_markdown_code(db_factory, user_path):
@@ -1224,6 +1225,29 @@ def test_logs_tools(logs_db):
     logs_tools_output = runner.invoke(cli, ["logs", "--tools"]).output
     assert "badger" not in logs_tools_output
     assert "three" in logs_tools_output
+
+
+def test_logs_indent_json_tool_result(logs_db, mock_model):
+    response = mock_model.prompt(
+        tool_results=[
+            ToolResult(name="clock", output='{"time":[21,0,49]}', tool_call_id="tc1")
+        ]
+    )
+    response.log_to_db(logs_db)
+
+    result = CliRunner().invoke(cli, ["logs"], catch_exceptions=False)
+    assert (
+        "- **clock**: `tc1`  \n"
+        "    ```\n"
+        "    {\n"
+        '      "time": [\n'
+        "        21,\n"
+        "        0,\n"
+        "        49\n"
+        "      ]\n"
+        "    }\n"
+        "    ```\n"
+    ) in result.output
 
 
 def test_logs_repeated_tools_use_short_hash(logs_db):

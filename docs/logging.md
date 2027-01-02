@@ -129,6 +129,8 @@ Example output:
 - model: o3-mini
   datetime: '2025-02-02T19:03:05'
   conversation: 01jk40qkxetedzpf1zd8k9bgww
+  options:
+    reasoning_effort: high
   system: Formatting re-enabled. Write a detailed README with extensive usage examples.
   prompt: <documents> <document index="1"> <source>./Cargo.toml</source> <document_content> [package] name = "py-limbo" version...
 ```
