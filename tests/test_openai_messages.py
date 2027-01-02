@@ -228,6 +228,70 @@ class TestBuildMessagesFromExplicitMessages:
         ]
 
 
+class TestBuildMessagesToolResultAttachments:
+    def test_tool_result_attachments_become_user_message(self, chat_model):
+        attachment = llm.Attachment(
+            type="image/jpeg", url="http://example.com/photo.jpg"
+        )
+        response = chat_model.prompt(
+            "describe it",
+            tool_results=[
+                llm.ToolResult(
+                    name="take_photo",
+                    output="took photo",
+                    tool_call_id="c1",
+                    attachments=[attachment],
+                )
+            ],
+        )
+        result = chat_model.build_messages(response.prompt, None)
+        assert result == [
+            {"role": "tool", "tool_call_id": "c1", "content": "took photo"},
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "http://example.com/photo.jpg"},
+                    }
+                ],
+            },
+            {"role": "user", "content": "describe it"},
+        ]
+
+    def test_legacy_prompt_tool_result_attachments_become_user_message(
+        self, chat_model
+    ):
+        attachment = llm.Attachment(
+            type="image/jpeg", url="http://example.com/photo.jpg"
+        )
+        prompt = Prompt(
+            None,
+            model=chat_model,
+            tool_results=[
+                llm.ToolResult(
+                    name="take_photo",
+                    output="took photo",
+                    tool_call_id="c1",
+                    attachments=[attachment],
+                )
+            ],
+        )
+        result = chat_model.build_messages(prompt, None)
+        assert result == [
+            {"role": "tool", "tool_call_id": "c1", "content": "took photo"},
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "http://example.com/photo.jpg"},
+                    }
+                ],
+            },
+        ]
+
+
 class TestBuildMessagesLegacyFieldsStillWork:
     """prompt=, system=, attachments= keep working — they synthesize
     messages via Prompt.messages before build_messages sees them."""
