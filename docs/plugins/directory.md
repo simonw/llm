@@ -16,6 +16,7 @@ These plugins all help you run LLMs directly on your own computer:
 - **[llm-gpt4all](https://github.com/simonw/llm-gpt4all)** adds support for various models released by the [GPT4All](https://gpt4all.io/) project that are optimized to run locally on your own machine. These models include versions of Vicuna, Orca, Falcon and MPT - here's [a full list of models](https://observablehq.com/@simonw/gpt4all-models).
 - **[llm-mpt30b](https://github.com/simonw/llm-mpt30b)** adds support for the [MPT-30B](https://huggingface.co/mosaicml/mpt-30b) local model.
 - **[llm-lmstudio](https://github.com/agustif/llm-lmstudio)** provides access to local models using [LM Studio](https://lmstudio.ai/),
+- **[llm-oragon](https://github.com/OragonLabs/oragon-sdk/tree/main/packages/llm-oragon)** adds the models on any Ollama, LM Studio, vLLM or llama.cpp server running on your machine, through the [Oragon SDK](https://github.com/OragonLabs/oragon-sdk).
 
 (plugin-directory-remote-apis)=
 ## Remote APIs
